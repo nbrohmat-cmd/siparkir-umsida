@@ -79,7 +79,7 @@
   // ---------- Formulir dari metadata ----------
   UI.parseRp = (s) => { const n = Number(String(s || '').replace(/[^0-9-]/g, '')); return isFinite(n) ? n : 0; };
   const refOpts = (f) => {
-    const m = { lokasi: ['lokasi', 'id_lokasi', 'nama'], kategori: ['kategori', 'kode', 'nama'], shift: ['shift', 'id_shift', 'nama'] }[f.ref];
+    const m = { lokasi: ['lokasi', 'id_lokasi', 'nama'], kategori: ['kategori', 'kode', 'nama'], shift: ['shift', 'id_shift', 'nama'], pos: ['posAnggaran', 'kode', 'uraian'] }[f.ref];
     if (!m) return [];
     return master(m[0]).filter((x) => x.aktif !== false || f.ref === 'lokasi').map((x) => [x[m[1]], x[m[1]] + ' — ' + x[m[2]]]);
   };

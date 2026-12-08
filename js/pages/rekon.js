@@ -31,7 +31,7 @@
         const r = d.rekon, st = r ? r.status : '', h = r || d.berjalan, k = d.kesiapan;
         const main = $('[data-main]', el);
         $('[data-st]', el).innerHTML = r ? UI.badge(st) + (r.terkunci ? ' <span class="badge-s s-hitam"><i class="fa-solid fa-lock"></i> Terkunci</span>' : '') : '<span class="badge-s s-abu">Belum dihitung</span>';
-        if (isRS && !r) { main.innerHTML = UI.callout('fa-hourglass-half', 'Laporan periode ' + fmt.per(per) + ' belum diterbitkan oleh Pengelola. Tenggat laporan: ' + fmt.tgl(d.tenggat.laporan) + '.', 'biru'); $('[data-docs]', el).innerHTML = ''; return; }
+        if (isRS && !r) { main.innerHTML = UI.callout('fa-hourglass-half', 'Laporan periode ' + fmt.per(per) + ' belum diterbitkan oleh Pengelola.' + (d.tenggat ? ' Tenggat laporan: ' + fmt.tgl(d.tenggat.laporan) + '.' : ''), 'biru'); $('[data-docs]', el).innerHTML = ''; return; }
         const terbit = ['Terbit', 'BA Dikonfirmasi', 'Lunas'].indexOf(st) > -1;
         $('[data-docs]', el).innerHTML = terbit ? `<button class="btn btn-sm btn-biru" data-doc="LB"><i class="fa-solid fa-file-pdf"></i> Laporan Bulanan</button><button class="btn btn-sm btn-biru" data-doc="BA"><i class="fa-solid fa-file-signature"></i> BA Rekonsiliasi</button><button class="btn btn-sm btn-biru" data-doc="DC"><i class="fa-solid fa-shield-halved"></i> Laporan Dana Cadangan</button>${r.pdf_ba_ttd ? `<button class="btn btn-sm btn-garis" data-view="${esc(r.pdf_ba_ttd)}"><i class="fa-solid fa-signature"></i> Scan BA bertanda tangan</button>` : ''}` : '';
         const cur = r ? URUT[st] : (k && k.siap ? 1 : 0);
