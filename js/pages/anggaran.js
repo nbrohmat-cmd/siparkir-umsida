@@ -77,7 +77,7 @@
     },
     parse(wb, X) {
       const T = RabExcel.teks, names = wb.SheetNames;
-      const HDR = { kode: /^kode$/, uraian: /^uraian|^pos biaya/, dasar: /dasar/, satuan: /^satuan/, volume: /^volume|^vol\b|^qty|^jumlah unit/, harga: /harga/,
+      const HDR = { kat: /^kategori/, rv: /^rumus vol/, rh: /^rumus harga/, kode: /^kode$/, uraian: /^uraian|^pos biaya/, dasar: /dasar/, satuan: /^satuan/, volume: /^volume|^vol\b|^qty|^jumlah unit/, harga: /harga/,
         nilai: /per bulan|^nilai|^jumlah$|^biaya$|^total$/, sifat: /^sifat/, ket: /^keterangan|^ket\b|^catatan/ };
       const coba = (n) => {
         const rs = RabExcel.aoa(wb.Sheets[n], X);
@@ -109,7 +109,7 @@
           const nil = mcol.nilai !== undefined ? RabExcel.bil(r[mcol.nilai]) : vol * hrg;
           if (!hrg && nil) { vol = vol || 1; hrg = nil / vol; }
           pos.push({ kode: 'M' + Number(no), kelompok: 'M', uraian: ur, dasar: '', satuan: mcol.satuan !== undefined ? sel[mcol.satuan] : 'paket', volume: vol, harga_satuan: hrg,
-            nilai: nil, sifat: 'Sekali bayar', keterangan: mcol.ket !== undefined ? sel[mcol.ket] : '' });
+            nilai: nil, sifat: 'Sekali bayar', keterangan: mcol.ket !== undefined ? sel[mcol.ket] : '', kode_kategori: mcol.kat !== undefined ? sel[mcol.kat] : '' });
           continue;
         }
         if (mode !== 'opex') continue;
@@ -124,7 +124,8 @@
         if (col.nilai !== undefined && Math.abs(vol * hrg - nil) > 1) peringatan.push(k + ': volume × harga (' + Math.round(vol * hrg).toLocaleString('id-ID') + ') berbeda dengan nilai di Excel (' + Math.round(nil).toLocaleString('id-ID') + ').');
         if (pos.some((p) => p.kode === k)) { peringatan.push('Kode ' + k + ' muncul lebih dari sekali — baris berikutnya diabaikan.'); continue; }
         pos.push({ kode: k, kelompok: k.charAt(0), uraian: ur || 'Pos ' + k, dasar: col.dasar !== undefined ? sel[col.dasar] : '', satuan: col.satuan !== undefined ? sel[col.satuan] : '',
-          volume: vol, harga_satuan: hrg, nilai: nil, sifat: RabExcel.sifat(col.sifat !== undefined ? sel[col.sifat] : '', k.charAt(0)), keterangan: col.ket !== undefined ? sel[col.ket] : '' });
+          volume: vol, harga_satuan: hrg, nilai: nil, sifat: RabExcel.sifat(col.sifat !== undefined ? sel[col.sifat] : '', k.charAt(0)), keterangan: col.ket !== undefined ? sel[col.ket] : '',
+          kode_kategori: col.kat !== undefined ? sel[col.kat] : '', rumus_volume: col.rv !== undefined ? sel[col.rv] : '', rumus_harga: col.rh !== undefined ? sel[col.rh] : '' });
       }
       const as = RabExcel.aoa(wb.Sheets[names.find((x) => /asumsi/i.test(x))], X), pr = RabExcel.aoa(wb.Sheets[names.find((x) => /proyeksi|bep|impas/i.test(x))], X);
       const bln = (v) => RabExcel.bulan(v, X);
@@ -140,6 +141,64 @@
         pos, kelompok, total_kas: kas, total_excel: totalExcel, modal_excel: modalExcel, peringatan
       };
     }
+  };
+  /** Pos templat kosong: struktur umum OPEX parkir, angka diisi sendiri; rumus antar-pos sudah terpasang */
+  RabExcel.TEMPLAT = [
+    ['A1', 'Gaji pokok petugas parkir', 'orang', 0, 0, 'Tetap', 'GAJ', '', ''], ['A2', 'Tunjangan koordinator lapangan', 'orang', 0, 0, 'Tetap', 'GAJ', '', ''],
+    ['A3', 'Upah lembur', 'jam', 0, 0, 'Tetap', 'LMB', '', 'A1.harga / 173 * 2'], ['A4', 'BPJS Ketenagakerjaan porsi perusahaan', '% upah', 0.0654, 0, 'Tetap', 'BPJ', '', 'A1.nilai + A2.nilai'],
+    ['A5', 'BPJS Kesehatan porsi perusahaan', 'orang', 0, 0, 'Tetap', 'BPJ', 'A1.vol', ''], ['A6', 'Cadangan THR (1/12 gaji)', 'orang', 0, 0, 'Tetap', 'THR', 'A1.vol', 'A1.harga / 12'],
+    ['A7', 'Pelatihan, orientasi K3 & penggantian personel', 'bulan', 1, 0, 'Tetap', 'LNN', '', ''],
+    ['B1', 'Langganan internet', 'lokasi', 1, 0, 'Tetap', 'INT', '', ''], ['B2', 'Paket data smartphone operasional', 'unit', 1, 0, 'Tetap', 'INT', '', ''],
+    ['B3', 'Kertas thermal tiket & struk', 'roll', 0, 0, 'Variabel', 'ATK', '', ''], ['B4', 'ATK, formulir & cetak laporan', 'bulan', 1, 0, 'Tetap', 'ATK', '', ''],
+    ['B5', 'Kebersihan & perlengkapan pos', 'lokasi', 1, 0, 'Tetap', 'LNN', '', ''], ['C1', 'Hosting / langganan aplikasi parkir', 'bulan', 1, 0, 'Tetap', 'INT', '', ''],
+    ['C2', 'Pemeliharaan & suku cadang (5% nilai perangkat per tahun)', 'Rp nilai', 0, 0.05 / 12, 'Tetap', 'PML', '', ''], ['D1', 'Administrasi rekening', 'rekening', 2, 0, 'Tetap', 'ADM', '', ''],
+    ['D2', 'Cadangan biaya appraisal klaim kehilangan', 'klaim', 1 / 12, 0, 'Tetap', 'APR', '', ''], ['E1', 'Kontinjensi', '% OPEX', 0.05, 0, 'Tetap', 'LNN', '', 'SUM(A,B,C,D)'],
+    ['F1', 'Memo: amortisasi CAPEX (non-kas)', 'bulan', 1, 0, 'Non-kas', 'CPX', '', ''],
+    ['M1', 'Uang kembalian / kas kecil di pos', 'paket', 1, 0, 'Sekali bayar', 'LNN', '', ''], ['M2', 'Rekrutmen petugas', 'paket', 1, 0, 'Sekali bayar', 'LNN', '', ''],
+    ['M3', 'Pemeriksaan kesehatan & SKCK petugas', 'orang', 0, 0, 'Sekali bayar', 'LNN', '', ''], ['M4', 'Pelatihan awal sistem, SOP & K3', 'paket', 1, 0, 'Sekali bayar', 'LNN', '', ''],
+    ['M5', 'Biaya pemasangan internet', 'lokasi', 1, 0, 'Sekali bayar', 'INT', '', '']
+  ].map((x) => ({ kode: x[0], kelompok: x[0].charAt(0), uraian: x[1], satuan: x[2], volume: x[3], harga_satuan: x[4], nilai: 0, sifat: x[5], kode_kategori: x[6], rumus_volume: x[7], rumus_harga: x[8], dasar: '', keterangan: '' }));
+  const NAMA_KEL = { A: 'BIAYA SUMBER DAYA MANUSIA', B: 'BIAYA OPERASIONAL LAPANGAN', C: 'SISTEM & PEMELIHARAAN', D: 'ADMINISTRASI & KEUANGAN', E: 'CADANGAN TAK TERDUGA', F: 'AMORTISASI CAPEX (NON-KAS)' };
+  /** Workbook OPEX dengan format yang bisa diimpor kembali (dipakai untuk templat & unduhan versi) */
+  RabExcel.buku = (X, d) => {
+    const num = (v) => Number(v) || 0, pos = d.pos || [];
+    const KOL = ['Kode', 'Uraian', 'Dasar perjanjian / aturan', 'Satuan', 'Volume', 'Harga satuan', 'Biaya per bulan', 'Biaya per tahun', 'Sifat', 'Kategori', 'Rumus volume', 'Rumus harga', 'Keterangan'];
+    const nm = String(d.nama || 'Anggaran OPEX');
+    const aoa = [[/anggaran|opex/i.test(nm) ? nm.toUpperCase() : 'ANGGARAN OPEX – ' + nm.toUpperCase()],
+      ['Isi Volume & Harga satuan; biaya dihitung otomatis. Jangan mengubah baris judul kolom. Simpan, lalu impor di menu Anggaran OPEX → Versi & Impor.'], KOL];
+    const baris = (p) => { const r = aoa.length + 1, n = Math.round(num(p.volume) * num(p.harga_satuan));
+      aoa.push([p.kode, p.uraian, p.dasar || '', p.satuan || '', num(p.volume), num(p.harga_satuan), { t: 'n', f: 'ROUND(E' + r + '*F' + r + ',0)', v: num(p.nilai) || n },
+        { t: 'n', f: 'G' + r + '*12', v: (num(p.nilai) || n) * 12 }, p.sifat || '', p.kode_kategori || '', p.rumus_volume || '', p.rumus_harga || '', p.keterangan || '']); };
+    const sub = []; let kas = 0;
+    ['A', 'B', 'C', 'D', 'E'].forEach((k) => {
+      aoa.push([k, NAMA_KEL[k]]);
+      const s0 = aoa.length + 1, list = pos.filter((p) => p.kelompok === k); list.forEach(baris);
+      const s1 = aoa.length, r = s1 + 1, t = list.reduce((a, p) => a + num(p.nilai), 0); kas += t;
+      aoa.push(['', 'Subtotal ' + k, '', '', '', '', { t: 'n', f: list.length ? 'SUM(G' + s0 + ':G' + s1 + ')' : '0', v: t }, { t: 'n', f: 'G' + r + '*12', v: t * 12 }]); sub.push(r); aoa.push([]);
+    });
+    const rt = aoa.length + 1;
+    aoa.push(['', 'TOTAL OPEX KAS PER BULAN (A+B+C+D+E)', '', '', '', '', { t: 'n', f: sub.map((r) => 'G' + r).join('+'), v: kas }, { t: 'n', f: 'G' + rt + '*12', v: kas * 12 }], []);
+    aoa.push(['F', NAMA_KEL.F]); pos.filter((p) => p.kelompok === 'F').forEach(baris); aoa.push([], []);
+    aoa.push(['Modal kerja & biaya awal (sekali bayar)'], ['No', 'Uraian', '', 'Satuan', 'Volume', 'Harga satuan', 'Jumlah', '', '', 'Kategori', '', '', 'Keterangan']);
+    const m0 = aoa.length + 1, ml = pos.filter((p) => p.kelompok === 'M');
+    ml.forEach((p, i) => { const r = aoa.length + 1; aoa.push([i + 1, p.uraian, '', p.satuan || '', num(p.volume), num(p.harga_satuan), { t: 'n', f: 'ROUND(E' + r + '*F' + r + ',0)', v: num(p.nilai) || Math.round(num(p.volume) * num(p.harga_satuan)) }, '', '', p.kode_kategori || '', '', '', p.keterangan || '']); });
+    aoa.push(['', 'Total modal kerja & biaya awal', '', '', '', '', { t: 'n', f: ml.length ? 'SUM(G' + m0 + ':G' + (aoa.length) + ')' : '0', v: ml.reduce((a, p) => a + num(p.nilai), 0) }]);
+    const wb = X.utils.book_new(), ws = X.utils.aoa_to_sheet(aoa);
+    ws['!cols'] = [6, 44, 24, 10, 12, 14, 15, 16, 10, 10, 16, 20, 40].map((w) => ({ wch: w }));
+    X.utils.book_append_sheet(wb, ws, 'OPEX Bulanan');
+    const as = X.utils.aoa_to_sheet([['ASUMSI & INPUT'], [], ['Uraian', 'Satuan', 'Nilai', 'Keterangan'], ['Rencana mulai berlaku', 'bulan', d.berlaku_mulai || '', 'Format TAHUN-BULAN, mis. 2027-02'],
+      ['Hari operasional per bulan', 'hari', num(d.hari_operasi) || 30, 'Dipakai menghitung titik impas']]); as['!cols'] = [{ wch: 34 }, { wch: 8 }, { wch: 12 }, { wch: 40 }];
+    X.utils.book_append_sheet(wb, as, 'Asumsi');
+    const pr = X.utils.aoa_to_sheet([['PROYEKSI & TITIK IMPAS'], [], ['Uraian', 'Satuan', 'Nilai'], ['Kontribusi bersih ke Pengelola per transaksi', 'Rp/trx', num(d.kontribusi_trx)],
+      ['Transaksi berbayar per hari saat ini (asumsi)', 'trx/hari', num(d.trx_hari_asumsi)], ['Total kapasitas petak lokasi aktif', 'petak', num(d.kapasitas_petak)]]); pr['!cols'] = [{ wch: 46 }, { wch: 10 }, { wch: 12 }];
+    X.utils.book_append_sheet(wb, pr, 'Proyeksi & BEP');
+    const pt = X.utils.aoa_to_sheet([['Petunjuk'], [], ['Kode', 'Huruf kelompok + nomor: A Biaya SDM, B Operasional lapangan, C Sistem & pemeliharaan, D Administrasi & keuangan, E Cadangan tak terduga, F memo amortisasi (non-kas). Tambah pos dengan menyisipkan baris, mis. B6.'],
+      ['Volume / Harga satuan', 'Angka saja. Persen ditulis desimal: 6,54% = 0,0654; 5% = 0,05.'], ['Sifat', 'Tetap, Variabel, atau Non-kas.'],
+      ['Kategori', 'Kode kategori biaya (GAJ, BPJ, LMB, THR, INT, ATK, PML, APR, ADM, LNN, CPX) atau namanya. Dipakai untuk membaca realisasi dari Pengeluaran.'],
+      ['Rumus volume / harga', 'Opsional. Contoh: A1.vol · A1.harga / 173 * 2 · A1.nilai + A2.nilai · SUM(A,B,C,D). Pos berumus dihitung ulang aplikasi setelah impor.'],
+      ['Modal kerja', 'Biaya sekali bayar di awal (nomor urut 1, 2, 3…). Menjadi pos M1, M2, M3…'], ['Asumsi', 'Isi bulan mulai berlaku & hari operasional. Lembar Proyeksi & BEP boleh dikosongkan.']]);
+    pt['!cols'] = [{ wch: 22 }, { wch: 120 }]; X.utils.book_append_sheet(wb, pt, 'Petunjuk');
+    return wb;
   };
   if (typeof module === 'object' && module.exports) { module.exports = RabExcel; return; }
   root.RabExcel = RabExcel;
@@ -195,10 +254,11 @@
       <div class="flex-fill"></div><span class="fs-13">OPEX kas/bulan <b>${fmt.rp(r.total_kas)}</b></span></div></div>`;
   }
   const kosong = () => `<div class="panel"><div class="panel-b text-center py-5"><i class="fa-solid fa-calculator fa-3x text-hijau mb-3"></i><h5>Belum ada anggaran OPEX</h5>
-    <p class="muted mb-3">Impor file Excel OPEX yang sudah disusun, atau buat anggaran kosong lalu isi per pos.</p>${bisaTulis() ? '<button class="btn btn-hijau" data-imp><i class="fa-solid fa-file-import"></i> Impor dari Excel</button> <button class="btn btn-biru" data-baru><i class="fa-solid fa-plus"></i> Buat Kosong</button>' : ''}</div></div>`;
+    <p class="muted mb-3">Impor file Excel OPEX yang sudah disusun, atau unduh templat lalu isi angkanya di Excel.</p>${bisaTulis() ? '<button class="btn btn-hijau" data-imp><i class="fa-solid fa-file-import"></i> Impor dari Excel</button> <button class="btn btn-abu" data-tplrab><i class="fa-solid fa-file-arrow-down"></i> Unduh Templat</button> <button class="btn btn-biru" data-baru><i class="fa-solid fa-plus"></i> Buat Kosong</button>' : ''}</div></div>`;
   function klikUmum(e) {
     if (e.target.closest('[data-imp]')) imporDialog();
     else if (e.target.closest('[data-baru]')) formHeader(null);
+    else if (e.target.closest('[data-tplrab]')) unduhTemplat(e.target.closest('[data-tplrab]'));
   }
 
   // ---------------- Rincian pos ----------------
@@ -227,7 +287,7 @@
       <div class="col-md-6 col-xl-3">${UI.kpi({ v: fmt.rp(g.variabel), l: 'Biaya variabel', sub: 'Ikut volume transaksi', c: 'oranye', i: 'fa-chart-line' })}</div>
       <div class="col-md-6 col-xl-3">${UI.kpi({ v: fmt.rp(g.amortisasi), l: 'Amortisasi CAPEX (non-kas)', sub: 'Total ' + fmt.rp(g.kas + g.amortisasi) + '/bln', c: 'abu', i: 'fa-building' })}</div></div>`;
     const alat = `<div class="d-flex gap-2 flex-wrap mb-3">${ubah ? '<button class="btn btn-sm btn-biru" data-hdr><i class="fa-solid fa-pen"></i> Ubah info anggaran</button>' : ''}
-      <button class="btn btn-sm btn-abu" data-xls><i class="fa-solid fa-file-excel"></i> Unduh Excel</button><div class="flex-fill"></div>
+      <button class="btn btn-sm btn-abu" data-xls title="Format yang sama dengan impor: ubah di Excel lalu impor sebagai versi baru"><i class="fa-solid fa-file-excel"></i> Unduh Excel</button><div class="flex-fill"></div>
       ${d.rab.catatan ? `<span class="fs-12 muted" title="${esc(d.rab.catatan)}"><i class="fa-solid fa-note-sticky"></i> ${esc(String(d.rab.catatan).slice(0, 90))}</span>` : ''}</div>`;
     const grup = ['A', 'B', 'C', 'D', 'E', 'F'].map((k) => {
       const list = d.pos.filter((p) => p.kelompok === k);
@@ -367,20 +427,22 @@
   }
   async function unduhExcel(d, btn) {
     await UI.run(btn, async () => {
-      const X = await Lib.xlsx(), kat = {};
-      d.kategori.forEach((k) => { kat[k.kode] = k.nama; });
-      const data = d.pos.map((p) => ({ Kode: p.kode, Kelompok: d.kelompok[p.kelompok], Uraian: p.uraian, Dasar: p.dasar, Satuan: p.satuan, Volume: Number(p.volume), 'Harga satuan': Number(p.harga_satuan),
-        'Biaya per bulan': Number(p.nilai), 'Biaya per tahun': Number(p.nilai) * (p.kelompok === 'M' ? 1 : 12), Sifat: p.sifat, Kategori: kat[p.kode_kategori] || p.kode_kategori || '', 'Rumus volume': p.rumus_volume || '', 'Rumus harga': p.rumus_harga || '', Keterangan: p.keterangan || '' }));
-      const ws = X.utils.json_to_sheet(data), wb = X.utils.book_new();
-      X.utils.book_append_sheet(wb, ws, 'Anggaran OPEX');
-      X.writeFile(wb, 'Anggaran_OPEX_' + d.rab.berlaku_mulai + '_' + d.rab.status + '.xlsx');
+      const X = await Lib.xlsx();
+      X.writeFile(RabExcel.buku(X, Object.assign({}, d.rab, { pos: d.pos })), 'Anggaran_OPEX_' + d.rab.berlaku_mulai + '_' + d.rab.status + '.xlsx');
+    }, 'Excel diunduh — bisa diubah lalu diimpor sebagai versi baru');
+  }
+  async function unduhTemplat(btn) {
+    await UI.run(btn, async () => {
+      const X = await Lib.xlsx();
+      X.writeFile(RabExcel.buku(X, { nama: 'Anggaran OPEX', berlaku_mulai: SP.addMonth(SP.periodeNow(), 1), hari_operasi: 30, pos: RabExcel.TEMPLAT }), 'Templat_Anggaran_OPEX.xlsx');
     });
   }
+
 
   // ---------------- Versi & impor ----------------
   function tabVersi(tb, L) {
     const tulis = bisaTulis(), sah = bisaSah();
-    tb.innerHTML = `${tulis ? '<div class="d-flex gap-2 mb-3 flex-wrap"><button class="btn btn-hijau" data-imp><i class="fa-solid fa-file-import"></i> Impor dari Excel OPEX</button><button class="btn btn-biru" data-baru><i class="fa-solid fa-plus"></i> Buat Anggaran Kosong</button></div>' : ''}
+    tb.innerHTML = `${tulis ? '<div class="d-flex gap-2 mb-3 flex-wrap"><button class="btn btn-hijau" data-imp><i class="fa-solid fa-file-import"></i> Impor dari Excel OPEX</button><button class="btn btn-abu" data-tplrab><i class="fa-solid fa-file-arrow-down"></i> Unduh Templat</button><button class="btn btn-biru" data-baru><i class="fa-solid fa-plus"></i> Buat Anggaran Kosong</button></div>' : ''}
       ${UI.callout('fa-route', 'Alur: <b>Impor / buat</b> → <b>Draft</b> (diperiksa Admin Keuangan) → <b>disahkan Pimpinan</b> (Aktif) → dipakai untuk realisasi & titik impas mulai bulan berlakunya. Bila kondisi lapangan berubah, buat <b>Revisi</b> yang berlaku mulai bulan tertentu — versi lama tetap dipakai untuk bulan-bulan sebelumnya.', 'biru')}
       ${UI.panel({ t: 'Versi Anggaran', i: 'fa-code-branch', p0: true, body: '<div data-t></div>' })}`;
     const tombol = (r) => [
@@ -436,9 +498,10 @@
   function imporDialog() {
     const m = UI.modal({ title: '<i class="fa-solid fa-file-import"></i> Impor Anggaran dari Excel', size: 'lg', static: true, body: `
       <p class="fs-13">Pilih file Excel OPEX. Aplikasi membaca lembar <b>OPEX Bulanan</b> (pos A–E, memo amortisasi F, modal kerja), bulan mulai & hari operasional dari lembar <b>Asumsi</b>, serta kontribusi per transaksi dari lembar <b>Proyeksi & BEP</b>. Hasilnya menjadi <b>Draft</b> yang bisa diperiksa sebelum disahkan.</p>
-      <input type="file" class="form-control" accept=".xlsx,.xlsm,.xls" data-file><div data-prev class="mt-3"></div>`,
+      <input type="file" class="form-control" accept=".xlsx,.xlsm,.xls" data-file><div class="fs-12 mt-1">Belum punya file? <a href="#" data-tplrab>Unduh templat Excel</a> · atau unduh Excel dari versi yang ada (tab Rincian Pos) untuk diubah.</div><div data-prev class="mt-3"></div>`,
       foot: '<button class="btn btn-abu" data-x>Batal</button><button class="btn btn-hijau" data-ok disabled><i class="fa-solid fa-check"></i> Impor sebagai Draft</button>' });
     let hasil = null, file = '';
+    m.$('[data-tplrab]').onclick = (e) => { e.preventDefault(); unduhTemplat(null); };
     m.$('[data-file]').onchange = async (e) => {
       const f = e.target.files[0];
       if (!f) return;

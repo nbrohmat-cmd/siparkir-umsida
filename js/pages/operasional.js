@@ -230,20 +230,23 @@
         foot: opr ? '<span>Setoran yang sudah diserahkan dikunci. Bila Supervisor mengembalikan, perbaiki lalu serahkan ulang.</span>' : '<span>Setoran yang diterima otomatis dijumlahkan di formulir Rekap Shift (tombol "Isi dari setoran operator").</span>' })}`;
     $$('[data-tab]', el).forEach((b) => b.onclick = () => Router.go('setoran', { tab: b.dataset.tab }));
     const cols = [{ k: 'tanggal_operasi', l: 'Tanggal', t: 'tgl' }, { k: 'id_shift', l: 'Shift' }, { k: 'id_lokasi', l: 'Lokasi' }, { k: 'pos', l: 'Pos / Gate' }];
-    if (!opr) cols.push({ k: 'nama_operator', l: 'Operator' });
+    if (!opr) cols.push({ k: 'nama_operator', l: 'Operator', f: (v, r) => esc(v) + (r.sumber === 'SUPERVISOR' || r.sumber === 'IMPOR' ? ` <span class="tag" title="Dicatat ${r.sumber === 'IMPOR' ? 'lewat impor' : 'oleh Supervisor/Admin'}">${r.sumber === 'IMPOR' ? 'impor' : 'dicatat'}</span>` : '') });
     cols.push({ k: 'total_diterima', l: 'Total', t: 'rp', sum: true }, { k: 'tunai', l: 'Tunai', t: 'rp', sum: true }, { k: 'qris', l: 'QRIS', t: 'rp', sum: true },
       { k: 'selisih_kas', l: 'Selisih', t: 'rp', f: (v) => v ? `<span class="text-merah fw-600">${fmt.rp(v)}</span>` : fmt.rp(0) }, { k: 'status', l: 'Status', t: 'badge' });
+    const catat = !opr && bisaPeriksaSetoran();
     const ent = UI.entity($('[data-t]', el), 'setoran', {
+      tools: catat ? '<button class="btn btn-sm btn-hijau" data-catat><i class="fa-solid fa-plus"></i> Catat Setoran</button><button class="btn btn-sm btn-abu" data-impstr><i class="fa-solid fa-file-import"></i> Impor Excel</button><button class="btn btn-sm btn-abu" data-tplstr><i class="fa-solid fa-file-arrow-down"></i> Templat</button>' : '',
       params: () => tab === 'tunggu' ? { lokasi: S.lokasi, status: 'Diserahkan' } : { periode: S.periode, lokasi: S.lokasi }, size: 15, cols, excel: 'Setoran_Operator',
       empty: tab === 'tunggu' ? 'Tidak ada setoran yang menunggu diterima' : 'Belum ada setoran',
       rowCls: (r) => r.status === 'Dikembalikan' ? 'row-merah' : r.status === 'Diserahkan' ? 'row-oranye' : '',
       extraActions: (r) => {
         if (opr) return !S.viewAs && ['Draft', 'Dikembalikan'].indexOf(r.status) > -1 ? UI.btnAct('ubah', '', 'oranye', 'fa-pen', 'Ubah / serahkan') : '';
         if (!bisaPeriksaSetoran()) return '';
-        return (r.status === 'Diserahkan' ? UI.btnAct('terima', 'Terima', 'hijau', 'fa-check') : '') + (['Diserahkan', 'Diterima'].indexOf(r.status) > -1 ? UI.btnAct('kembali', '', 'merah', 'fa-rotate-left', 'Kembalikan ke operator') : '');
+        return ((r.sumber === 'SUPERVISOR' || r.sumber === 'IMPOR') && ['Diterima', 'Dikembalikan'].indexOf(r.status) > -1 ? UI.btnAct('catat', '', 'oranye', 'fa-pen', 'Ubah setoran yang dicatat') : '') + (r.status === 'Diserahkan' ? UI.btnAct('terima', 'Terima', 'hijau', 'fa-check') : '') + (['Diserahkan', 'Diterima'].indexOf(r.status) > -1 ? UI.btnAct('kembali', '', 'merah', 'fa-rotate-left', 'Kembalikan ke operator') : '');
       },
       onAct: (act, r, btn, load) => {
         if (act === 'ubah') Router.go('setoran', { id: r.id_setoran });
+        if (act === 'catat') catatSetoran(r, () => load(true));
         if (act === 'terima' || act === 'kembali') periksaSetoran(act === 'terima' ? 'terima' : 'kembalikan', r, btn, () => load(true));
       },
       onClick: (r) => detailSetoran(r, () => ent && ent.load(true)),
@@ -254,6 +257,11 @@
           ['Total diserahkan', fmt.rp(sum('total_diterima', ['Diserahkan', 'Diterima', 'Direkap'])), 'hijau'], [opr ? 'Perlu diperbaiki' : 'Dikembalikan', fmt.n(rows.filter((r) => r.status === 'Dikembalikan').length), 'merah']]
           .map((x) => `<div class="col-6 col-lg-3">${UI.mini(x[0], x[1], x[2])}</div>`).join('')}</div>`;
       }
+    });
+    if (catat) el.addEventListener('click', (e) => {
+      if (e.target.closest('[data-catat]')) catatSetoran(null, () => ent && ent.load(true));
+      if (e.target.closest('[data-impstr]')) imporSetoran(() => ent && ent.load(true));
+      if (e.target.closest('[data-tplstr]')) templatSetoran(e.target.closest('button'));
     });
     if (p.id && !opr) API.get('data.get', { ent: 'setoran', id: p.id }, { ttl: 5000 }).then((r) => detailSetoran(r, () => ent && ent.load(true))).catch(UI.err);
   }
@@ -278,6 +286,89 @@
   }
 
   // ---------- Formulir setoran operator (ponsel-first, isi cepat) ----------
+  // ---------------- Setoran dicatat / diimpor Supervisor & Admin ----------------
+  const STR_UANG = [['pend_parkir', 'Parkir reguler'], ['pend_menginap', 'Menginap'], ['denda_tiket_hilang', 'Denda tiket hilang'], ['pend_tarif_zonasi', 'Sanksi zonasi'], ['qris', 'QRIS']];
+  async function catatSetoran(r, done) {
+    let ops = [];
+    try { ops = await API.get('setoran.operator', {}, { ttl: 60000 }); } catch (e) { UI.err(e); return; }
+    const lok = lokasiSaya(), sh = master('shift').filter((x) => x.aktif !== false), v = r || {};
+    const lokDef = v.id_lokasi || (S.lokasi !== 'SEMUA' && lok.some((l) => l.id_lokasi === S.lokasi) ? S.lokasi : (lok[0] || {}).id_lokasi || '');
+    const tanpaAkun = v.id_operator === 'TANPA-AKUN';
+    const rp = (k, l) => `<div class="col-6 col-md-4"><label class="form-label fs-12">${l}</label><div class="input-group input-group-sm"><span class="input-group-text">Rp</span><input class="form-control money text-end" inputmode="numeric" data-s="${k}" value="${v[k] ? fmt.n(v[k]) : ''}"></div></div>`;
+    const m = UI.modal({ title: (r ? 'Ubah' : 'Catat') + ' Setoran Operator', size: 'lg', static: true, body: `
+      ${UI.callout('fa-circle-info', 'Untuk setoran yang diserahkan langsung ke Anda (mis. petugas tanpa HP/akun). Setoran langsung berstatus <b>Diterima</b> dan ikut dijumlahkan di Rekap Shift.', 'biru')}
+      <div class="row g-2">
+        <div class="col-6 col-md-3"><label class="form-label fs-12">Tanggal operasi <span class="req">*</span></label><input type="date" class="form-control form-control-sm" data-s="tanggal_operasi" max="${today()}" value="${esc(v.tanggal_operasi || today())}"></div>
+        <div class="col-6 col-md-3"><label class="form-label fs-12">Shift <span class="req">*</span></label><select class="form-select form-select-sm" data-s="id_shift">${sh.map((x) => `<option value="${esc(x.id_shift)}" ${(v.id_shift || (shiftSekarang() || {}).id_shift) === x.id_shift ? 'selected' : ''}>${esc(x.nama)}</option>`).join('')}</select></div>
+        <div class="col-md-6"><label class="form-label fs-12">Lokasi <span class="req">*</span></label><select class="form-select form-select-sm" data-s="id_lokasi">${lok.map((x) => `<option value="${esc(x.id_lokasi)}" ${lokDef === x.id_lokasi ? 'selected' : ''}>${esc(x.nama)}</option>`).join('')}</select></div>
+        <div class="col-md-6"><label class="form-label fs-12">Operator <span class="req">*</span></label><select class="form-select form-select-sm" data-s="id_operator">${ops.map((o) => `<option value="${esc(o.id_pengguna)}" ${v.id_operator === o.id_pengguna ? 'selected' : ''}>${esc(o.nama)}</option>`).join('')}<option value="TANPA-AKUN" ${tanpaAkun || !ops.length ? 'selected' : ''}>— Petugas tanpa akun (ketik nama) —</option></select></div>
+        <div class="col-md-6" data-namabox ${tanpaAkun || !ops.length ? '' : 'hidden'}><label class="form-label fs-12">Nama petugas <span class="req">*</span></label><input class="form-control form-control-sm" data-s="nama_operator" maxlength="80" value="${esc(tanpaAkun ? v.nama_operator : '')}"></div>
+        <div class="col-md-6"><label class="form-label fs-12">Pos / gate</label><input class="form-control form-control-sm" data-s="pos" maxlength="60" value="${esc(v.pos || '')}" placeholder="mis. Gate Masuk 1"></div>
+        <div class="col-6 col-md-3"><label class="form-label fs-12">Trx berbayar</label><input type="number" min="0" class="form-control form-control-sm text-end" data-s="trx_berbayar" value="${esc(v.trx_berbayar || '')}"></div>
+      </div><hr class="my-2">
+      <div class="row g-2">${STR_UANG.map((u) => rp(u[0], u[1])).join('')}</div>
+      <div class="row g-2 mt-1">${rp('tunai', 'Tunai (otomatis = total − QRIS)')}${rp('tunai_disetor', 'Tunai diserahkan (fisik)')}</div>
+      <div class="mt-2 fs-14" data-ring></div>
+      <label class="form-label fs-12 mt-2">Catatan <span class="muted">(wajib bila ada selisih)</span></label><textarea class="form-control form-control-sm" rows="2" data-s="catatan" maxlength="1000">${esc(v.catatan || '')}</textarea>`,
+      foot: '<button class="btn btn-abu" data-x>Batal</button><button class="btn btn-hijau" data-ok><i class="fa-solid fa-floppy-disk"></i> Simpan (Diterima)</button>' });
+    UI.bindForm(m.el);
+    const val = (k) => { const i = m.$(`[data-s="${k}"]`); return i ? i.value : ''; }, uang = (k) => UI.parseRp(val(k));
+    let tunaiManual = !!(r && r.tunai !== r.total_diterima - r.qris), setorManual = !!(r && r.tunai_disetor !== r.tunai);
+    const hitung = (e) => {
+      if (e && e.target.dataset.s === 'tunai') tunaiManual = e.target.value !== ''; if (e && e.target.dataset.s === 'tunai_disetor') setorManual = e.target.value !== '';
+      if (e && e.target.dataset.s === 'id_operator') m.$('[data-namabox]').hidden = e.target.value !== 'TANPA-AKUN';
+      const total = ['pend_parkir', 'pend_menginap', 'denda_tiket_hilang', 'pend_tarif_zonasi'].reduce((a, k) => a + uang(k), 0);
+      if (!tunaiManual) m.$('[data-s="tunai"]').value = total - uang('qris') > 0 ? fmt.n(total - uang('qris')) : '';
+      if (!setorManual) m.$('[data-s="tunai_disetor"]').value = m.$('[data-s="tunai"]').value;
+      const tunai = uang('tunai'), sel = uang('tunai_disetor') - tunai, cocok = total === tunai + uang('qris');
+      m.$('[data-ring]').innerHTML = `Total <b>${fmt.rp(total)}</b> · ${cocok ? '<span class="text-hijau fw-600"><i class="fa-solid fa-check"></i> Tunai + QRIS cocok</span>' : '<span class="text-merah fw-600"><i class="fa-solid fa-triangle-exclamation"></i> Tunai + QRIS ≠ total</span>'}${sel ? ` · <span class="text-merah fw-600">Selisih tunai ${fmt.rp(sel)}</span>` : ''}`;
+    };
+    m.el.addEventListener('input', hitung); m.el.addEventListener('change', hitung); hitung();
+    m.$('[data-ok]').onclick = async (e) => {
+      const row = { id_setoran: r ? r.id_setoran : undefined, tanggal_operasi: val('tanggal_operasi'), id_shift: val('id_shift'), id_lokasi: val('id_lokasi'), id_operator: val('id_operator'),
+        nama_operator: val('id_operator') === 'TANPA-AKUN' ? val('nama_operator').trim() : '', pos: val('pos').trim(), trx_berbayar: Number(val('trx_berbayar')) || 0, catatan: val('catatan').trim() };
+      STR_UANG.concat([['tunai'], ['tunai_disetor']]).forEach((u) => { row[u[0]] = uang(u[0]); });
+      if (row.id_operator === 'TANPA-AKUN' && !row.nama_operator) return UI.toast('Isi nama petugas', 'warn');
+      try { const x = await UI.run(e.currentTarget, () => API.call('setoran.catat', { row }), 'Setoran ' + (r ? 'diperbarui' : 'dicatat') + ' (Diterima)'); if (x.info) UI.toast(x.info, 'warn'); m.close(); SP.Cache.drop('dash.'); if (done) done(); } catch (er) { }
+    };
+  }
+  async function templatSetoran(btn) {
+    await UI.run(btn, async () => {
+      const ops = await API.get('setoran.operator', {}, { ttl: 60000 }).catch(() => []), lok = lokasiSaya(), sh = master('shift').filter((x) => x.aktif !== false);
+      const kemarin = new Date(Date.now() + 7 * 3600000 - 86400000).toISOString().slice(0, 10);
+      await UI.templat({ file: 'Templat_Setoran_Operator', judul: 'Templat impor setoran operator per pos/gate',
+        kolom: [{ h: 'Tanggal', w: 12, wajib: true, teks: true, ket: 'Tanggal operasi: 2026-12-01 atau 01/12/2026' },
+          { h: 'Shift', w: 10, wajib: true, teks: true, ket: 'Kode shift (daftar di bawah)' }, { h: 'Lokasi', w: 10, wajib: true, teks: true, ket: 'Kode lokasi (daftar di bawah)' },
+          { h: 'Operator', w: 24, wajib: true, ket: 'Nama atau email akun operator. Nama lain dicatat sebagai petugas tanpa akun' }, { h: 'Pos / Gate', w: 16, ket: 'Mis. Gate Masuk 1' },
+          { h: 'Trx Berbayar', w: 12, ket: 'Jumlah transaksi berbayar' }, { h: 'Parkir', w: 14, ket: 'Pendapatan parkir reguler (Rp, angka saja)' }, { h: 'Menginap', w: 12, ket: 'Pendapatan inap' },
+          { h: 'Denda Tiket Hilang', w: 14, ket: 'Denda tiket hilang' }, { h: 'Sanksi Zonasi', w: 12, ket: 'Tarif sanksi zonasi' }, { h: 'QRIS', w: 12, ket: 'Bagian yang dibayar lewat QRIS' },
+          { h: 'Tunai', w: 12, ket: 'Boleh kosong: otomatis = total − QRIS' }, { h: 'Tunai Diserahkan', w: 14, ket: 'Uang fisik yang diserahkan. Kosong = sama dengan Tunai' },
+          { h: 'Catatan', w: 30, ket: 'Wajib bila Tunai Diserahkan berbeda dengan Tunai' }],
+        contoh: [[kemarin, (sh[0] || {}).id_shift || 'SIANG', (lok[0] || {}).id_lokasi || 'ZA', (ops[0] || {}).nama || 'Andi Pratama', 'Gate Masuk 1', 120, 300000, 0, 0, 0, 100000, '', '', ''],
+          [kemarin, (sh[0] || {}).id_shift || 'SIANG', (lok[0] || {}).id_lokasi || 'ZA', 'Joko (tanpa akun)', 'Gate Keluar 2', 80, 200000, 25000, 0, 0, 0, '', 220000, 'Kurang Rp5.000 — uang kembalian']],
+        catatan: ['Total = Parkir + Menginap + Denda Tiket Hilang + Sanksi Zonasi, dan harus sama dengan Tunai + QRIS.', 'Setoran hasil impor langsung berstatus Diterima dan dijumlahkan di Rekap Shift (tombol "Isi dari setoran operator").',
+          'Satu operator hanya satu setoran per tanggal–shift–lokasi. Baris yang sudah ada di aplikasi ditolak agar tidak tercatat ganda.', 'Data baru disimpan bila semua baris benar; baris bermasalah ditampilkan dengan nomor barisnya.'],
+        daftar: { 'Kode shift': [['Kode', '', 'Nama · jam']].concat(sh.map((x) => [x.id_shift, '', x.nama + ' · ' + x.jam_mulai + '–' + x.jam_selesai])),
+          'Kode lokasi': [['Kode', '', 'Nama']].concat(lok.map((x) => [x.id_lokasi, '', x.nama])), 'Akun operator': [['Nama', '', 'Lokasi tugas']].concat(ops.map((o) => [o.nama, '', o.lokasi.join(', ')])) } });
+    });
+  }
+  async function imporSetoran(done) {
+    const file = await Files.pick('.xlsx,.xls,.csv'); if (!file) return;
+    try {
+      const b = await UI.bacaExcel(file), ang = (r, ...n) => { const x = UI.ambil(r, ...n); return x === '' ? '' : Math.round(UI.bil(x)); };
+      const rows = b.rows.map((r) => ({ tanggal_operasi: UI.tglDari(UI.ambil(r, 'tanggal', 'tanggal operasi', 'tgl')), id_shift: String(UI.ambil(r, 'shift')).trim(), id_lokasi: String(UI.ambil(r, 'lokasi')).trim(),
+        operator: String(UI.ambil(r, 'operator', 'nama operator', 'petugas')).trim(), pos: String(UI.ambil(r, 'pos gate', 'pos', 'gate')).trim(), trx_berbayar: ang(r, 'trx berbayar', 'transaksi berbayar', 'trx') || 0,
+        pend_parkir: ang(r, 'parkir', 'pendapatan parkir', 'parkir reguler'), pend_menginap: ang(r, 'menginap', 'inap'), denda_tiket_hilang: ang(r, 'denda tiket hilang', 'tiket hilang'),
+        pend_tarif_zonasi: ang(r, 'sanksi zonasi', 'tarif zonasi', 'zonasi'), qris: ang(r, 'qris'), tunai: ang(r, 'tunai'), tunai_disetor: ang(r, 'tunai diserahkan', 'tunai disetor', 'uang diserahkan'),
+        catatan: String(UI.ambil(r, 'catatan', 'keterangan')).trim() }));
+      if (!rows.length) return UI.toast('Lembar isian masih kosong', 'warn');
+      const pv = await API.call('setoran.impor', { rows, pratinjau: true }, { keepCache: true, timeout: 120000 });
+      const r = await UI.pratinjauImpor({ judul: 'Impor Setoran Operator', file: file.name, pv, labelTotal: 'Total setoran', siap: 'Semua baris valid. Setoran langsung berstatus Diterima.',
+        simpan: () => API.call('setoran.impor', { rows, nama_file: file.name }, { timeout: 120000 }), pesan: (x) => x.berhasil + ' setoran diimpor (Diterima)' });
+      if (r) { SP.Cache.drop('dash.'); if (done) done(); }
+    } catch (e) { UI.err(e); }
+  }
+
   async function formSetoran(el, p, ctx) {
     const lok = lokasiSaya();
     let r = { tanggal_operasi: p.tanggal || today(), id_shift: p.shift || shiftSekarang(), id_lokasi: p.lokasi || (lok[0] || {}).id_lokasi || '', pos: SP.LS.get('sp_pos', ''),
@@ -439,6 +530,29 @@
     });
     return { rekap: Object.values(rek).sort((a, b) => (a.tanggal_operasi + a.id_shift + a.id_lokasi).localeCompare(b.tanggal_operasi + b.id_shift + b.id_lokasi)), okupansi: Object.values(oku), err, ok };
   }
+  function templatGate() {
+    const lok = master('lokasi').filter((l) => l.aktif === true), d = new Date(Date.now() + 7 * 3600000 - 86400000).toISOString().slice(0, 10), L = (lok[0] || {}).id_lokasi || 'ZA';
+    UI.templat({ file: 'Templat_File_Gate', judul: 'Templat transaksi gate (satu baris = satu kendaraan)',
+      kolom: [{ h: 'Waktu Masuk', w: 17, wajib: true, teks: true, ket: 'Tanggal & jam masuk: 2026-12-01 07:15' }, { h: 'Waktu Keluar', w: 17, wajib: true, teks: true, ket: 'Tanggal & jam keluar: 2026-12-01 09:40 (shift ditentukan dari jam ini)' },
+        { h: 'Lokasi', w: 10, wajib: true, teks: true, ket: 'Kode lokasi / gate (daftar di bawah)' }, { h: 'Jenis', w: 9, wajib: true, ket: 'Mobil atau Motor' },
+        { h: 'Kelompok', w: 18, ket: 'Berbayar, Gratis, Darurat, Kedaruratan, Menginap, Tiket Hilang, atau Pelanggaran Zonasi. Kosong = Berbayar' },
+        { h: 'Nopol', w: 12, teks: true, ket: 'Nomor polisi / nomor kartu' }, { h: 'Metode', w: 9, ket: 'Tunai atau QRIS' }, { h: 'Nominal', w: 11, wajib: true, ket: 'Tarif yang dibayar (Rp, angka saja). 0 untuk gratis' },
+        { h: 'PBJT', w: 9, ket: 'Pajak yang tercatat di tiket (boleh kosong)' }, { h: 'Batal', w: 8, ket: 'Isi "Ya" bila transaksi dibatalkan' }],
+      contoh: [[d + ' 07:15', d + ' 09:40', L, 'Mobil', 'Berbayar', 'W 1234 AB', 'Tunai', 5000, 455, ''], [d + ' 08:02', d + ' 12:30', L, 'Motor', 'Berbayar', 'L 5678 CD', 'QRIS', 2000, 182, ''],
+        [d + ' 08:10', d + ' 16:05', L, 'Mobil', 'Gratis', 'W 1029 BZ', '', 0, '', ''], [d + ' 09:00', d + ' 09:05', L, 'Motor', 'Berbayar', 'W 9 X', 'Tunai', 2000, 182, 'Ya']],
+      catatan: ['Aplikasi meringkas baris-baris ini per tanggal–shift–lokasi menjadi rekap pembanding (status Diajukan) untuk diverifikasi.', 'Pada langkah Pemetaan Kolom, kolom templat ini terpetakan otomatis.',
+        'File yang sama persis tidak bisa diimpor dua kali.'],
+      daftar: { 'Kode lokasi': [['Kode', '', 'Nama']].concat(lok.map((x) => [x.id_lokasi, '', x.nama])) } }).catch(UI.err);
+  }
+  function templatPenerima() {
+    UI.templat({ file: 'Templat_Penerima_Parkir_Gratis', judul: 'Templat unggah massal penerima parkir gratis (whitelist)',
+      kolom: [{ h: 'Nama', w: 26, wajib: true, ket: 'Nama lengkap' }, { h: 'NIK NIP', w: 18, wajib: true, teks: true, ket: 'NIK atau NIP (satu identitas hanya boleh satu kendaraan aktif)' },
+        { h: 'Kategori', w: 14, wajib: true, ket: 'Karyawan, Dokter Tetap, Outsourcing, atau Lainnya' }, { h: 'Unit', w: 16, ket: 'Unit kerja' },
+        { h: 'Nopol', w: 12, wajib: true, teks: true, ket: 'Nomor polisi, mis. W 1029 BZ' }, { h: 'Jenis Kendaraan', w: 14, wajib: true, ket: 'Mobil atau Motor' },
+        { h: 'No Kartu Stiker', w: 14, teks: true, ket: 'Nomor kartu/stiker (boleh kosong)' }, { h: 'Tgl Verifikasi', w: 13, teks: true, ket: 'Tanggal data diverifikasi: 2026-12-01. Kosong = hari ini. Masa berlaku dihitung otomatis dari kategori' }],
+      contoh: [['dr. Haris Kurniawan, Sp.B', '19820412', 'Dokter Tetap', 'Bedah', 'W 1029 BZ', 'Mobil', 'ST-0001', today()], ['Siti Aminah', '3515014401900002', 'Karyawan', 'Farmasi', 'L 4321 KX', 'Motor', '', '']],
+      catatan: ['Pratinjau menampilkan baris bermasalah sebelum disimpan; baris yang valid bisa langsung disimpan.'] }).catch(UI.err);
+  }
   function imporWizard(el) {
     const st = { step: 0, file: null, buf: null, hash: '', rows: [], H: [], map: {}, val: { lokasi: {}, jenis: {}, kelompok: {}, metode: {}, batal: [] }, tpl: [], hasil: null };
     const steps = [{ nm: 'Pilih File' }, { nm: 'Pemetaan Kolom' }, { nm: 'Pratinjau & Validasi' }, { nm: 'Hasil' }];
@@ -446,7 +560,8 @@
     function draw() {
       let body = '';
       if (st.step === 0) body = `<div class="row g-3"><div class="col-md-6"><label class="form-label">File ekspor sistem gate (CSV / XLSX, maks. 10 MB)</label><input type="file" class="form-control" accept=".csv,.xlsx,.xls,.txt" data-file>
-          <div class="form-text">File dibaca & diringkas di browser; server hanya menerima ringkasan per tanggal–shift–lokasi. File mentah diarsipkan ke Drive.</div></div>
+          <div class="form-text">File dibaca & diringkas di browser; server hanya menerima ringkasan per tanggal–shift–lokasi. File mentah diarsipkan ke Drive.</div>
+          <button class="btn btn-sm btn-abu mt-2" data-tplgate><i class="fa-solid fa-file-arrow-down"></i> Unduh templat file gate</button> <span class="fs-12 muted">untuk mencatat transaksi per kendaraan bila sistem gate belum bisa mengekspor</span></div>
           <div class="col-md-6"><label class="form-label">Templat pemetaan (opsional)</label><select class="form-select" data-tpl><option value="">— buat pemetaan baru —</option>${st.tpl.map((t) => `<option value="${esc(t.id_templat)}">${esc(t.nama)}</option>`).join('')}</select></div></div>
           <div data-info class="mt-3"></div>`;
       if (st.step === 1) {
@@ -489,7 +604,7 @@
           st.H = (aoa[0] || []).map((h) => String(h).trim()); st.rows = aoa.slice(1);
           const tid = $('[data-tpl]', el).value, t = st.tpl.find((x) => x.id_templat === tid);
           if (t) { try { const pj = JSON.parse(t.pemetaan_json || '{}'); st.map = pj.map || {}; st.val = Object.assign(st.val, pj.val || {}); } catch (x) { } }
-          else TARGET.forEach((tg) => { const g = st.H.find((h) => h.toLowerCase().replace(/[^a-z]/g, '').indexOf(tg[0].replace(/_/g, '')) > -1 || h.toLowerCase().indexOf(tg[1].toLowerCase().split(' ')[0]) > -1); if (g && !st.map[tg[0]]) st.map[tg[0]] = g; });
+          else { const nh = (h) => h.toLowerCase().replace(/[^a-z]/g, ''); TARGET.forEach((tg) => { const pakai = Object.values(st.map); const g = st.H.find((h) => nh(h).indexOf(tg[0].replace(/_/g, '')) > -1 && pakai.indexOf(h) === -1) || st.H.find((h) => h.toLowerCase().indexOf(tg[1].toLowerCase().split(' ')[0]) > -1 && pakai.indexOf(h) === -1 && !TARGET.some((t2) => t2[0] !== tg[0] && nh(h).indexOf(t2[0].replace(/_/g, '')) > -1)); if (g && !st.map[tg[0]]) st.map[tg[0]] = g; }); }
           st.step = 1; draw();
         } catch (x) { info.innerHTML = UI.callout('fa-circle-xmark', esc(x.message), 'merah'); }
       }
@@ -498,6 +613,7 @@
       if (e.target.matches('[data-batal]')) st.val.batal = $$('[data-batal]:checked', el).map((i) => i.value);
     });
     el.addEventListener('click', async (e) => {
+      if (e.target.closest('[data-tplgate]')) return templatGate();
       if (e.target.closest('[data-back]')) { st.step--; draw(); }
       if (e.target.closest('[data-ulang]')) { Object.assign(st, { step: 0, file: null, rows: [], H: [], map: {}, hasil: null }); draw(); }
       if (e.target.closest('[data-next]')) {
@@ -569,7 +685,7 @@
     el.innerHTML = UI.panel({ t: 'Daftar Penerima Fasilitas Parkir Gratis (Whitelist)', i: 'fa-id-card', p0: true, body: '<div data-t></div>' });
     const ent = UI.entity($('[data-t]', el), 'penerima', {
       save: 'gratis.save', add: isAdm, readonly: !isAdm, size: 15, addLabel: 'Tambah Penerima',
-      tools: (isAdm ? '<button class="btn btn-sm btn-abu" data-massal><i class="fa-solid fa-file-excel"></i> Unggah Massal</button><button class="btn btn-sm btn-abu" data-wl><i class="fa-solid fa-file-export"></i> Ekspor Whitelist Gate/LPR (CSV)</button>' : '') + (isRS && !S.viewAs ? '<button class="btn btn-sm btn-hijau" data-ajukan-baru><i class="fa-solid fa-user-plus"></i> Ajukan Penerima Baru</button>' : ''),
+      tools: (isAdm ? '<button class="btn btn-sm btn-abu" data-massal><i class="fa-solid fa-file-excel"></i> Unggah Massal</button><button class="btn btn-sm btn-abu" data-tplpng><i class="fa-solid fa-file-arrow-down"></i> Templat</button><button class="btn btn-sm btn-abu" data-wl><i class="fa-solid fa-file-export"></i> Ekspor Whitelist Gate/LPR (CSV)</button>' : '') + (isRS && !S.viewAs ? '<button class="btn btn-sm btn-hijau" data-ajukan-baru><i class="fa-solid fa-user-plus"></i> Ajukan Penerima Baru</button>' : ''),
       cols: [{ k: 'nama', l: 'Nama', f: (v, r) => `<b>${esc(v)}</b>${r.nik_nip ? `<div class="fs-11 muted">${esc(r.nik_nip)}</div>` : ''}` }, { k: 'kategori', l: 'Kategori', f: (v, r) => `<span class="tag">${esc(v)}</span>${r.unit ? `<div class="fs-11 muted">${esc(r.unit)}</div>` : ''}` },
         { k: 'nopol', l: 'Nopol', f: (v, r) => `<b class="tnum">${esc(v)}</b><div class="fs-11 muted">${esc(r.jenis_kendaraan || '')}</div>` }, { k: 'no_kartu_stiker', l: 'Kartu/Stiker' },
         { k: 'berlaku_sampai', l: 'Berlaku s.d.', f: (v) => { const s = v ? Math.round((Date.parse(v) - Date.parse(SP.today())) / 86400000) : null; return `${fmt.tgl(v)}<div class="fs-11 ${s !== null && s <= 7 ? 'text-merah fw-600' : 'muted'}">${s === null ? '' : s < 0 ? 'lewat' : 'sisa ' + s + ' hari'}</div>`; } }, { k: 'status', l: 'Status', t: 'badge' }],
@@ -583,6 +699,7 @@
       if (e.target.closest('[data-ajukan-baru]')) ajukanRS('Tambah', null);
       if (e.target.closest('[data-wl]')) { const rows = await UI.run(e.target.closest('button'), () => API.call('gratis.whitelist', {}, { keepCache: true })); Files.download(Files.csv(rows, ['nopol', 'no_kartu_stiker', 'nama', 'kategori', 'jenis_kendaraan', 'berlaku_sampai']), 'whitelist_parkir_gratis_' + SP.today() + '.csv', 'text/csv'); }
       if (e.target.closest('[data-massal]')) unggahMassal(() => ent.load(true));
+      if (e.target.closest('[data-tplpng]')) templatPenerima();
     });
   }
   function ajukanRS(jenis, r) {
@@ -599,8 +716,10 @@
   }
   async function unggahMassal(done) {
     const file = await Files.pick('.xlsx,.xls,.csv'); if (!file) return;
-    const X = await Lib.xlsx(); const wb = X.read(await file.arrayBuffer(), { type: 'array', raw: false });
-    const rows = X.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { raw: false, defval: '' }).map((r) => { const o = {}; Object.keys(r).forEach((k) => o[k.toLowerCase().trim().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '')] = r[k]); return o; });
+    let rows;
+    try { rows = (await UI.bacaExcel(file)).rows.map((r) => { const o = {}; Object.keys(r).forEach((k) => { o[k] = r[k] instanceof Date || k === 'tgl_verifikasi' ? UI.tglDari(r[k]) : String(r[k]).trim(); }); return o; }); }
+    catch (e) { return UI.err(e); }
+    if (!rows.length) return UI.toast('Lembar isian masih kosong', 'warn');
     const pv = await API.call('gratis.massal', { rows, pratinjau: true }, { keepCache: true });
     const m = UI.modal({ title: 'Unggah Massal Penerima — Pratinjau', size: 'lg', body: `<p>${pv.berhasil} baris valid, <b class="text-merah">${pv.gagal.length} bermasalah</b> dari ${rows.length}.</p>${pv.gagal.length ? `<div class="tbl-wrap" style="max-height:240px"><table class="tbl"><tbody>${pv.gagal.map((g) => `<tr><td>Baris ${g.baris}</td><td>${esc(g.pesan)}</td></tr>`).join('')}</tbody></table></div>` : ''}<div class="form-text">Kolom yang dibaca: nama, nik_nip, kategori, unit, nopol, jenis_kendaraan, no_kartu_stiker, tgl_verifikasi.</div>`,
       foot: `<button class="btn btn-abu" data-x>Batal</button><button class="btn btn-hijau" data-go ${pv.berhasil ? '' : 'disabled'}>Simpan ${pv.berhasil} baris valid</button>` });

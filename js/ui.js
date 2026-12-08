@@ -79,9 +79,16 @@
   // ---------- Formulir dari metadata ----------
   UI.parseRp = (s) => { const n = Number(String(s || '').replace(/[^0-9-]/g, '')); return isFinite(n) ? n : 0; };
   const refOpts = (f) => {
-    const m = { lokasi: ['lokasi', 'id_lokasi', 'nama'], kategori: ['kategori', 'kode', 'nama'], shift: ['shift', 'id_shift', 'nama'], pos: ['posAnggaran', 'kode', 'uraian'] }[f.ref];
+    const m = { lokasi: ['lokasi', 'id_lokasi', 'nama'], kategori: ['kategori', 'kode', 'nama'], shift: ['shift', 'id_shift', 'nama'], pos: ['posAnggaran', 'kode', 'uraian'], rekening: ['rekening', 'id_rekening', 'nama'], jenisPendapatan: ['jenisPendapatan', 'kode', 'nama'] }[f.ref];
     if (!m) return [];
     return master(m[0]).filter((x) => x.aktif !== false || f.ref === 'lokasi').map((x) => [x[m[1]], x[m[1]] + ' — ' + x[m[2]]]);
+  };
+  /** Nama tampilan untuk nilai rujukan master yang bisa diganti namanya */
+  UI.REF_NAMA = { rekening: ['rekening', 'id_rekening', 'nama'], jenisPendapatan: ['jenisPendapatan', 'kode', 'nama'], pos: ['posAnggaran', 'kode', 'uraian'] };
+  UI.namaRef = (ref, v) => {
+    const m = UI.REF_NAMA[ref]; if (!m || v === '' || v === null || v === undefined) return v === undefined || v === null ? '' : String(v);
+    const x = master(m[0]).find((r) => String(r[m[1]]) === String(v));
+    return x ? (ref === 'pos' ? v + ' · ' + x[m[2]] : x[m[2]]) : String(v);
   };
   UI.field = (f, v, opt) => {
     opt = opt || {};
@@ -201,6 +208,75 @@
   };
   const isNumT = (t) => ['rp', 'money', 'n', 'int', 'number'].indexOf(t) > -1;
 
+  // ---------- Templat & impor Excel ----------
+  const pad2 = (n) => String(n).padStart(2, '0');
+  /** Angka dari sel/ketikan: 1.250.000 · 1,250,000.00 · 34682,08 · Rp 5.000 */
+  UI.bil = (v) => {
+    if (typeof v === 'number') return isFinite(v) ? v : 0;
+    let s = String(v === null || v === undefined ? '' : v).trim(); if (!s) return 0;
+    const neg = /^\(.*\)$/.test(s) || /^-/.test(s);
+    s = s.replace(/[^0-9,.]/g, '');
+    if (s.indexOf(',') > -1 && s.indexOf('.') > -1) s = s.lastIndexOf(',') > s.lastIndexOf('.') ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '');
+    else if (s.indexOf(',') > -1) s = /,\d{3}$/.test(s) && s.split(',').length > 1 && !/,\d{1,2}$/.test(s) ? s.replace(/,/g, '') : s.replace(',', '.');
+    else if (/^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, '');
+    const n = Number(s); return isFinite(n) ? (neg ? -n : n) : 0;
+  };
+  /** Tanggal YYYY-MM-DD dari sel Excel (tanggal asli, nomor seri, atau teks 2026-12-01 / 01/12/2026) */
+  UI.tglDari = (v) => {
+    if (v instanceof Date && !isNaN(v)) { const d = new Date(v.getTime() + 12 * 3600000); return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
+    if (typeof v === 'number' && v > 20000 && v < 80000) return new Date(Math.round((v - 25569) * 86400000) + 43200000).toISOString().slice(0, 10);
+    const s = String(v === null || v === undefined ? '' : v).trim(); let m;
+    if ((m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/))) return m[1] + '-' + pad2(m[2]) + '-' + pad2(m[3]);
+    if ((m = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})/))) return (m[3].length === 2 ? '20' + m[3] : m[3]) + '-' + pad2(m[2]) + '-' + pad2(m[1]);
+    return '';
+  };
+  const kunciKolom = (h) => String(h || '').toLowerCase().trim().replace(/\(.*?\)/g, '').replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+  /** Baca lembar isian pertama (melewati lembar "Contoh" & "Petunjuk"): baris judul = baris pertama yang terisi ≥ 2 sel */
+  UI.bacaExcel = async (file) => {
+    const X = await Lib.xlsx(), buf = await file.arrayBuffer();
+    const wb = X.read(buf, { type: 'array', cellDates: true });
+    const nm = wb.SheetNames.find((n) => !/^(contoh|petunjuk)/i.test(n)) || wb.SheetNames[0];
+    const aoa = X.utils.sheet_to_json(wb.Sheets[nm], { header: 1, raw: true, defval: '' });
+    const hi = aoa.findIndex((r) => r.filter((v) => String(v).trim() !== '').length >= 2);
+    if (hi < 0) throw new Error('Lembar "' + nm + '" kosong.');
+    const H = aoa[hi].map(kunciKolom);
+    const rows = aoa.slice(hi + 1).filter((r) => r.some((v) => String(v).trim() !== '')).map((r) => { const o = {}; H.forEach((h, i) => { if (h && o[h] === undefined) o[h] = r[i] === undefined ? '' : r[i]; }); return o; });
+    return { nama: file.name, lembar: nm, H, rows, buf };
+  };
+  /** Ambil nilai kolom memakai beberapa nama alternatif */
+  UI.ambil = (row, ...nama) => { for (const n of nama) { const k = kunciKolom(n); if (row[k] !== undefined && String(row[k]).trim() !== '') return row[k]; } return ''; };
+  /** Buat & unduh templat .xlsx: lembar isian (judul saja), Contoh, dan Petunjuk */
+  UI.templat = async (o) => {
+    const X = await Lib.xlsx(), wb = X.utils.book_new(), H = o.kolom.map((k) => k.h);
+    const lebar = o.kolom.map((k) => ({ wch: Math.max(k.w || 14, String(k.h).length + 2) }));
+    const isian = X.utils.aoa_to_sheet([H]);
+    // kolom teks (tanggal, kode, nomor) diformat Teks agar Excel tidak mengubah isinya
+    o.kolom.forEach((k, c) => { if (!k.teks) return; for (let r = 1; r <= (o.baris || 300); r++) { const a = X.utils.encode_cell({ r, c }); isian[a] = { t: 's', v: '', z: '@' }; } });
+    isian['!ref'] = X.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: o.kolom.some((k) => k.teks) ? (o.baris || 300) : 0, c: H.length - 1 } });
+    isian['!cols'] = lebar;
+    X.utils.book_append_sheet(wb, isian, o.lembar || 'Isi di sini');
+    if (o.contoh && o.contoh.length) { const c = X.utils.aoa_to_sheet([H].concat(o.contoh)); c['!cols'] = lebar; X.utils.book_append_sheet(wb, c, 'Contoh'); }
+    const pt = [[o.judul || 'Petunjuk pengisian'], ['Isi data di lembar pertama mulai baris ke-2. Jangan mengubah baris judul. Lembar "Contoh" hanya contoh dan tidak ikut diimpor.'], [], ['Kolom', 'Wajib', 'Cara mengisi']]
+      .concat(o.kolom.map((k) => [k.h, k.wajib ? 'Ya' : '', k.ket || '']));
+    (o.catatan || []).forEach((c, i) => { if (!i) pt.push([], ['Catatan']); pt.push(['', '', c]); });
+    Object.keys(o.daftar || {}).forEach((j) => { pt.push([], [j]); o.daftar[j].forEach((r) => pt.push(r)); });
+    const p = X.utils.aoa_to_sheet(pt); p['!cols'] = [{ wch: 28 }, { wch: 22 }, { wch: 95 }];
+    X.utils.book_append_sheet(wb, p, 'Petunjuk');
+    X.writeFile(wb, o.file + '.xlsx');
+  };
+  /** Pratinjau hasil cek server → tombol simpan (aktif hanya bila tidak ada baris bermasalah) */
+  UI.pratinjauImpor = (o) => new Promise((selesai) => {
+    const pv = o.pv, daftar = (list, c) => list.length ? `<div class="tbl-wrap" style="max-height:200px;overflow:auto"><table class="tbl"><tbody>${list.slice(0, 200).map((g) => `<tr><td class="text-nowrap" style="width:80px">Baris ${g.baris}</td><td class="${c}">${esc(g.pesan)}</td></tr>`).join('')}</tbody></table></div>` : '';
+    const m = UI.modal({ title: '<i class="fa-solid fa-file-import"></i> ' + esc(o.judul), size: 'lg', static: true, onClose: () => selesai(null),
+      body: `<div class="fs-13 muted mb-2"><i class="fa-solid fa-file-excel text-hijau"></i> ${esc(o.file || '')}</div>
+        <div class="row g-2 mb-2"><div class="col-6 col-lg-4">${UI.mini('Baris siap disimpan', fmt.n(pv.berhasil), 'hijau')}</div><div class="col-6 col-lg-4">${UI.mini('Baris bermasalah', fmt.n(pv.gagal.length), pv.gagal.length ? 'merah' : '')}</div>${pv.total !== undefined ? `<div class="col-12 col-lg-4">${UI.mini(o.labelTotal || 'Total', fmt.rp(pv.total), 'biru')}</div>` : ''}</div>
+        ${pv.gagal.length ? UI.callout('fa-circle-xmark', '<b>Perbaiki baris berikut di Excel lalu impor ulang.</b> Data baru disimpan bila semua baris benar.', 'merah') + daftar(pv.gagal, 'text-merah') : ''}
+        ${(pv.peringatan || []).length ? UI.callout('fa-triangle-exclamation', '<b>Catatan</b> (tetap bisa disimpan):', 'oranye') + daftar(pv.peringatan, '') : ''}
+        ${!pv.gagal.length && pv.berhasil ? UI.callout('fa-circle-check', o.siap || 'Semua baris valid.', 'hijau') : ''}`,
+      foot: `<button class="btn btn-abu" data-x>Batal</button><button class="btn btn-hijau" data-ok ${pv.gagal.length || !pv.berhasil ? 'disabled' : ''}><i class="fa-solid fa-check"></i> Simpan ${fmt.n(pv.berhasil)} baris</button>` });
+    m.$('[data-ok]').onclick = async (e) => { try { const r = await UI.run(e.currentTarget, o.simpan, o.pesan); m.el.remove(); if (!$('.sp-modal')) document.body.style.overflow = ''; selesai(r); } catch (x) { } };
+  });
+
   // ---------- Tabel ----------
   UI.table = (el, o) => {
     const st = { rows: o.rows || [], q: '', sort: o.sort || null, dir: o.dir || -1, page: 1, size: o.size || 10, sel: new Set() };
@@ -258,7 +334,8 @@
     const meta = S.boot.ent[ent];
     if (!meta) { el.innerHTML = UI.callout('fa-lock', 'Anda tidak memiliki akses ke data ini.', 'merah'); return null; }
     const fields = o.fields ? o.fields(meta.fields) : meta.fields;
-    const cols = o.cols || fields.filter((f) => f.list && f.t !== 'json').map((f) => ({ k: f.n, l: f.l, t: f.t === 'select' && f.n === 'status' ? 'badge' : (f.n === 'status' || f.n === 'status_cocok' || f.n === 'status_pipeline' ? 'badge' : f.t) }));
+    const cols = o.cols || fields.filter((f) => f.list && f.t !== 'json').map((f) => (f.t === 'ref' && UI.REF_NAMA[f.ref] ? { k: f.n, l: f.l, f: (v) => esc(UI.namaRef(f.ref, v)), x: (v) => UI.namaRef(f.ref, v) }
+      : { k: f.n, l: f.l, t: f.t === 'select' && f.n === 'status' ? 'badge' : (f.n === 'status' || f.n === 'status_cocok' || f.n === 'status_pipeline' ? 'badge' : f.t) }));
     const canW = meta.w && !S.viewAs && o.readonly !== true;
     const flow = meta.flow || {};
     const wrap = document.createElement('div'); el.innerHTML = ''; el.appendChild(wrap);

@@ -125,9 +125,12 @@
     sub: 'Iklan & sewa area yang disetujui RS (masuk PPK — Pasal 18 ayat 1)',
     render(el) {
       el.innerHTML = `<div data-k></div>${UI.panel({ t: 'Pendapatan Lain — ' + fmt.per(S.periode), i: 'fa-money-bill-wave', p0: true, body: '<div data-t></div>' })}`;
-      UI.entity($('[data-t]', el), 'pendapatanLain', { params: () => ({ periode: S.periode }), fileKat: 'nota', defaults: { tanggal: SP.today() }, formNote: () => UI.callout('fa-circle-info', 'Iklan & sewa area wajib memiliki nomor persetujuan tertulis RS. Nilai yang disetujui Pimpinan masuk PPK periode berjalan.', 'biru'),
+      const adm = can.role('ADMIN_KEU', 'SUPER_ADMIN') && !S.viewAs;
+      const ent = UI.entity($('[data-t]', el), 'pendapatanLain', { params: () => ({ periode: S.periode }), fileKat: 'nota', defaults: { tanggal: SP.today() },
+        tools: adm ? '<button class="btn btn-sm btn-abu" data-imppdp><i class="fa-solid fa-file-import"></i> Impor Excel</button><button class="btn btn-sm btn-abu" data-tplpdp><i class="fa-solid fa-file-arrow-down"></i> Templat</button>' : '', formNote: () => UI.callout('fa-circle-info', 'Jenis bertanda wajib persetujuan (iklan & sewa area) harus memiliki nomor persetujuan tertulis RS. Jenis pendapatan diatur di Pengaturan → Jenis Pendapatan. Nilai yang disetujui Pimpinan masuk PPK periode berjalan.', 'biru'),
         canEdit: (r) => r.status !== 'Disetujui', canDel: (r) => r.status !== 'Disetujui',
         onData: (rows) => { const k = $('[data-k]', el); if (k) k.innerHTML = `<div class="row g-3"><div class="col-md-4">${UI.kpi({ v: fmt.rp(rows.filter((r) => r.status === 'Disetujui').reduce((a, r) => a + r.nominal, 0)), l: 'Disetujui (masuk PPK)', c: 'hijau', i: 'fa-circle-check' })}</div><div class="col-md-4">${UI.kpi({ v: rows.filter((r) => r.status === 'Diajukan').length, l: 'Menunggu Persetujuan Pimpinan', c: 'oranye', i: 'fa-hourglass-half' })}</div><div class="col-md-4">${UI.kpi({ v: rows.length, l: 'Entri Periode Ini', c: 'biru', i: 'fa-list' })}</div></div>`; } });
+      el.addEventListener('click', (e) => { if (e.target.closest('[data-imppdp]')) imporPendapatan(() => ent && ent.load(true)); if (e.target.closest('[data-tplpdp]')) templatPendapatan(); });
     }
   };
 
@@ -193,10 +196,14 @@
     sub: 'Mutasi rekening, pencocokan setoran & settlement QRIS, MDR aktual',
     render(el, p, ctx) {
       const bisa = can.role('ADMIN_KEU', 'SUPER_ADMIN') && !S.viewAs;
-      el.innerHTML = `<div data-k>${UI.skKpi(4)}</div>${bisa ? '<div class="d-flex gap-2 mb-3 flex-wrap"><button class="btn btn-hijau" data-imp><i class="fa-solid fa-file-import"></i> Impor Mutasi Rekening (CSV/XLSX)</button><button class="btn btn-biru" data-auto><i class="fa-solid fa-wand-magic-sparkles"></i> Cocokkan Otomatis</button></div>' : ''}
+      el.innerHTML = `<div data-k>${UI.skKpi(4)}</div>${bisa ? '<div class="d-flex gap-2 mb-3 flex-wrap"><button class="btn btn-hijau" data-imp><i class="fa-solid fa-file-import"></i> Impor Mutasi Rekening (CSV/XLSX)</button><button class="btn btn-abu" data-tplbank><i class="fa-solid fa-file-arrow-down"></i> Unduh Templat</button><button class="btn btn-biru" data-auto><i class="fa-solid fa-wand-magic-sparkles"></i> Cocokkan Otomatis</button></div>' : ''}
         <div data-dc></div>${UI.panel({ t: 'Mutasi Rekening — ' + fmt.per(S.periode), i: 'fa-building-columns', p0: true, body: '<div data-t></div>' })}`;
-      const ent = UI.entity($('[data-t]', el), 'mutasiBank', { params: () => ({ periode: S.periode }), size: 20, edit: false,
-        cols: [{ k: 'tanggal', l: 'Tanggal', t: 'tgl' }, { k: 'rekening', l: 'Rekening' }, { k: 'keterangan_bank', l: 'Keterangan' }, { k: 'debit', l: 'Debit', t: 'rp', sum: true }, { k: 'kredit', l: 'Kredit', t: 'rp', sum: true }, { k: 'saldo', l: 'Saldo', t: 'rp' }, { k: 'jenis_cocok', l: 'Jenis' }, { k: 'ref_cocok', l: 'Ref. cocok' }, { k: 'status_cocok', l: 'Status', t: 'badge' }],
+      const rekOps = (SP.master('rekening').find((r) => r.fungsi === 'Operasional' && r.aktif !== false) || {}).id_rekening || '';
+      const ent = UI.entity($('[data-t]', el), 'mutasiBank', { params: () => ({ periode: S.periode }), size: 20, edit: false, addLabel: 'Catat Mutasi / Setoran',
+        defaults: { tanggal: SP.today(), rekening: rekOps },
+        formFields: (f) => f.filter((x) => ['id', 'ref_cocok', 'status_cocok', 'id_batch'].indexOf(x.n) === -1),
+        formNote: () => UI.callout('fa-circle-info', 'Catat satu baris mutasi rekening secara langsung (mis. setoran tunai ke bank). Isi <b>Kredit</b> untuk uang masuk atau <b>Debit</b> untuk uang keluar. Jenis boleh dikosongkan — dikenali dari keterangan. Banyak baris sekaligus? Pakai <b>Impor Mutasi Rekening</b>.', 'biru'),
+        cols: [{ k: 'tanggal', l: 'Tanggal', t: 'tgl' }, { k: 'rekening', l: 'Rekening', f: (v) => esc(UI.namaRef('rekening', v)), x: (v) => UI.namaRef('rekening', v) }, { k: 'keterangan_bank', l: 'Keterangan' }, { k: 'debit', l: 'Debit', t: 'rp', sum: true }, { k: 'kredit', l: 'Kredit', t: 'rp', sum: true }, { k: 'saldo', l: 'Saldo', t: 'rp' }, { k: 'jenis_cocok', l: 'Jenis' }, { k: 'ref_cocok', l: 'Ref. cocok' }, { k: 'status_cocok', l: 'Status', t: 'badge' }],
         rowCls: (r) => r.status_cocok === 'Belum Cocok' && r.kredit > 0 ? 'row-oranye' : '',
         extraActions: (r) => bisa ? UI.btnAct('cocok', 'Cocokkan', 'biru', 'fa-link') : '',
         onAct: (act, r, btn, load) => { if (act === 'cocok') cocokManual(r, load); } });
@@ -215,6 +222,7 @@
         const a = e.target.closest('[data-auto]'), im = e.target.closest('[data-imp]');
         if (a) { await UI.run(a, () => API.call('bank.cocokOtomatis', { periode: S.periode }), (r) => r.cocok + ' mutasi tercocok otomatis'); ent.load(true); SP.Cache.drop('bank.'); kpi(); }
         if (im) imporBank(() => { ent.load(true); SP.Cache.drop('bank.'); kpi(); });
+        if (e.target.closest('[data-tplbank]')) templatBank();
       });
     }
   };
@@ -226,14 +234,15 @@
   async function imporBank(done) {
     const file = await Files.pick('.csv,.xlsx,.xls,.txt'); if (!file) return;
     const X = await Lib.xlsx(); const buf = await file.arrayBuffer(); const hash = await Files.sha256(buf);
-    const wb = X.read(buf, { type: 'array', raw: false }); const aoa = X.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: false, defval: '' }).filter((r) => r.some((v) => String(v).trim()));
+    const wb = X.read(buf, { type: 'array', cellDates: true }), nmLembar = wb.SheetNames.find((n) => !/^(contoh|petunjuk)/i.test(n)) || wb.SheetNames[0];
+    const aoa = X.utils.sheet_to_json(wb.Sheets[nmLembar], { header: 1, raw: true, defval: '' }).filter((r) => r.some((v) => String(v).trim()));
     let hi = aoa.findIndex((r) => r.some((v) => /tanggal|date|tgl/i.test(v))); if (hi < 0) hi = 0;
     const H = aoa[hi].map(String), rows = aoa.slice(hi + 1);
     const tebak = (re) => H.find((h) => re.test(h)) || '';
     const map = { tanggal: tebak(/tanggal|date|tgl/i), keterangan_bank: tebak(/ket|desc|uraian|remark/i), debit: tebak(/debit|debet|keluar|db/i), kredit: tebak(/kredit|credit|masuk|cr/i), saldo: tebak(/saldo|balance/i) };
     const sel = (k) => `<select class="form-select form-select-sm" data-m="${k}"><option value="">—</option>${H.map((h) => `<option ${map[k] === h ? 'selected' : ''}>${esc(h)}</option>`).join('')}</select>`;
     const m = UI.modal({ title: 'Impor Mutasi Rekening — ' + esc(file.name), size: 'lg', static: true,
-      body: `<div class="row g-2 mb-2"><div class="col-md-4"><label class="form-label">Rekening</label><select class="form-select" data-rek><option>Operasional</option><option>Dana Cadangan</option></select></div></div>
+      body: `<div class="row g-2 mb-2"><div class="col-md-6"><label class="form-label">Rekening</label><select class="form-select" data-rek>${SP.master('rekening').filter((r) => r.aktif !== false).map((r) => `<option value="${esc(r.id_rekening)}">${esc(r.nama)}${r.bank ? ' · ' + esc(r.bank) : ''}${r.no_rekening ? ' ' + esc(r.no_rekening) : ''} (${esc(r.fungsi)})</option>`).join('')}</select></div></div>
         <div class="row g-2">${['tanggal', 'keterangan_bank', 'debit', 'kredit', 'saldo'].map((k) => `<div class="col-md-4"><label class="form-label fs-12">${k.replace('_bank', '')}</label>${sel(k)}</div>`).join('')}</div>
         <div class="form-text mt-2">${rows.length} baris terbaca. Duplikat (tanggal+keterangan+nominal+saldo) dilewati otomatis; settlement QRIS & setoran tunai dikenali dari kata kunci keterangan.</div>`,
       foot: '<button class="btn btn-abu" data-x>Batal</button><button class="btn btn-hijau" data-go>Impor</button>' });
@@ -242,11 +251,54 @@
       if (!map.tanggal || !map.keterangan_bank) return UI.toast('Petakan kolom tanggal & keterangan', 'warn');
       const ix = (k) => H.indexOf(map[k]);
       const tgl = (v) => { const s = String(v).trim(); let x; if ((x = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/))) return `${x[1]}-${x[2].padStart(2, '0')}-${x[3].padStart(2, '0')}`; if ((x = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})/))) return `${x[3].length === 2 ? '20' + x[3] : x[3]}-${x[2].padStart(2, '0')}-${x[1].padStart(2, '0')}`; return ''; };
-      const n = (v) => { let s = String(v || '').replace(/[^0-9,.-]/g, ''); if (s.lastIndexOf(',') > s.lastIndexOf('.')) s = s.replace(/\./g, '').replace(',', '.'); else s = s.replace(/,/g, ''); return Math.round(Math.abs(Number(s) || 0)); };
-      const data = rows.map((r) => ({ tanggal: tgl(r[ix('tanggal')]), keterangan_bank: String(r[ix('keterangan_bank')] || '').trim(), debit: ix('debit') > -1 ? n(r[ix('debit')]) : 0, kredit: ix('kredit') > -1 ? n(r[ix('kredit')]) : 0, saldo: ix('saldo') > -1 ? n(r[ix('saldo')]) : 0 })).filter((r) => r.tanggal && r.keterangan_bank);
+      const n = (v) => Math.round(Math.abs(UI.bil(v)));
+      const data = rows.map((r) => ({ tanggal: UI.tglDari(r[ix('tanggal')]) || tgl(r[ix('tanggal')]), keterangan_bank: String(r[ix('keterangan_bank')] || '').trim(), debit: ix('debit') > -1 ? n(r[ix('debit')]) : 0, kredit: ix('kredit') > -1 ? n(r[ix('kredit')]) : 0, saldo: ix('saldo') > -1 ? n(r[ix('saldo')]) : 0 })).filter((r) => r.tanggal && r.keterangan_bank);
       if (!data.length) return UI.toast('Tidak ada baris valid (cek format tanggal)', 'warn');
       try { await UI.run(e.currentTarget, () => API.call('bank.impor', { rekening: m.$('[data-rek]').value, rows: data, nama_file: file.name, hash }, { timeout: 120000 }), (r) => `${r.baru} mutasi baru, ${r.duplikat} duplikat, ${r.cocok} tercocok`); m.close(); done(); } catch (x) { }
     };
+  }
+
+  function templatBank() {
+    const rek = SP.master('rekening').filter((r) => r.aktif !== false);
+    UI.templat({ file: 'Templat_Mutasi_Rekening', judul: 'Templat impor mutasi rekening (Kas & Bank)',
+      kolom: [{ h: 'Tanggal', w: 12, wajib: true, teks: true, ket: 'Tanggal transaksi: 2026-12-01 atau 01/12/2026' },
+        { h: 'Keterangan', w: 44, wajib: true, ket: 'Uraian dari rekening koran. Kata "SETOR" dikenali sebagai setoran tunai, "QRIS" sebagai settlement QRIS (bisa diubah di Parameter Bisnis)' },
+        { h: 'Debit (keluar)', w: 16, ket: 'Uang keluar, angka tanpa Rp. Kosongkan bila uang masuk' },
+        { h: 'Kredit (masuk)', w: 16, ket: 'Uang masuk, angka tanpa Rp. Kosongkan bila uang keluar' },
+        { h: 'Saldo', w: 16, ket: 'Saldo setelah transaksi (boleh kosong)' }],
+      contoh: [['2026-12-01', 'SETORAN TUNAI ZONA A SHIFT SIANG 30/11', '', 1250000, 15250000], ['2026-12-01', 'QRIS SETTLEMENT MERCHANT 30/11', '', 486600, 15736600],
+        ['2026-12-02', 'BIAYA ADMINISTRASI BULANAN', 15000, '', 15721600]],
+      catatan: ['Satu file untuk satu rekening. Rekening dipilih saat impor.', 'Mutasi yang sudah pernah diimpor (tanggal, rekening, keterangan, nominal & saldo sama) dilewati otomatis.',
+        'File ekspor rekening koran bank (CSV/XLSX) juga bisa diimpor langsung: kolomnya dipetakan saat impor.'],
+      daftar: { 'Rekening terdaftar (dipilih saat impor)': [['Kode', 'Fungsi', 'Nama · bank · nomor']].concat(rek.map((r) => [r.id_rekening, r.fungsi, [r.nama, r.bank, r.no_rekening].filter(Boolean).join(' · ')])) } }).catch(UI.err);
+  }
+
+  // ---------------- Pendapatan Lain: templat & impor ----------------
+  function templatPendapatan() {
+    const jp = SP.master('jenisPendapatan').filter((j) => j.aktif !== false);
+    UI.templat({ file: 'Templat_Pendapatan_Lain', judul: 'Templat impor Pendapatan Lain',
+      kolom: [{ h: 'Tanggal', w: 12, wajib: true, teks: true, ket: 'Tanggal pendapatan: 2026-12-01 atau 01/12/2026' },
+        { h: 'Jenis', w: 16, wajib: true, teks: true, ket: 'Kode jenis pendapatan (daftar di bawah). Jenis baru ditambah di Pengaturan → Jenis Pendapatan' },
+        { h: 'Mitra', w: 30, wajib: true, ket: 'Nama pemasang iklan / penyewa / pembayar' },
+        { h: 'No. Persetujuan RS', w: 24, teks: true, ket: 'Wajib untuk jenis bertanda "wajib persetujuan RS" (Pasal 18 ayat 1)' },
+        { h: 'Nominal', w: 14, wajib: true, ket: 'Angka tanpa Rp, mis. 1500000' }],
+      contoh: [['2026-12-05', jp[0] ? jp[0].kode : 'Iklan', 'CV Media Iklan Sidoarjo', '012/RSU/XII/2026', 1500000], ['2026-12-10', 'Lainnya', 'Penjualan kardus bekas', '', 75000]],
+      catatan: ['Semua baris masuk dengan status Diajukan dan tetap perlu disetujui Pimpinan sebelum dihitung ke PPK.', 'Bukti (nota/kuitansi) diunggah per baris setelah impor lewat tombol Ubah.'],
+      daftar: { 'Jenis pendapatan': [['Kode', 'Wajib persetujuan RS', 'Nama']].concat(jp.map((j) => [j.kode, j.perlu_persetujuan_rs === true ? 'Ya' : '', j.nama])) } }).catch(UI.err);
+  }
+  async function imporPendapatan(done) {
+    const file = await Files.pick('.xlsx,.xls,.csv'); if (!file) return;
+    try {
+      const b = await UI.bacaExcel(file), jp = SP.master('jenisPendapatan');
+      const kodeJenis = (v) => { const t = String(v).trim().toLowerCase(), x = jp.find((j) => String(j.kode).toLowerCase() === t || String(j.nama).toLowerCase() === t); return x ? x.kode : String(v).trim(); };
+      const rows = b.rows.map((r) => ({ tanggal: UI.tglDari(UI.ambil(r, 'tanggal', 'tgl')), jenis: kodeJenis(UI.ambil(r, 'jenis', 'jenis pendapatan')), mitra: String(UI.ambil(r, 'mitra', 'nama mitra', 'pembayar')).trim(),
+        no_persetujuan_rs: String(UI.ambil(r, 'no persetujuan rs', 'no_persetujuan_rs', 'nomor persetujuan')).trim(), nominal: Math.round(UI.bil(UI.ambil(r, 'nominal', 'jumlah', 'nilai'))) }));
+      if (!rows.length) return UI.toast('Lembar isian masih kosong', 'warn');
+      const pv = await API.call('data.impor', { ent: 'pendapatanLain', rows, pratinjau: true }, { keepCache: true });
+      const r = await UI.pratinjauImpor({ judul: 'Impor Pendapatan Lain', file: file.name, pv, labelTotal: 'Total nominal', siap: 'Semua baris valid. Setelah disimpan, statusnya Diajukan dan menunggu persetujuan Pimpinan.',
+        simpan: () => API.call('data.impor', { ent: 'pendapatanLain', rows, nama_file: file.name }, { timeout: 120000 }), pesan: (x) => x.berhasil + ' pendapatan diimpor (Diajukan)' });
+      if (r && done) done();
+    } catch (e) { UI.err(e); }
   }
 
   // =====================================================================
