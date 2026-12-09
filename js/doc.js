@@ -25,6 +25,7 @@
   const qrBlok = (src, kode, ket) => src ? `<div class="qr"><img src="${src}" alt="QR"><div><b>Verifikasi keaslian dokumen</b><br>Pindai QR atau buka tautan verifikasi. Kode: <b>${esc(kode)}</b><br>${esc(ket || '')}<br>Dicetak ${esc(fmt.tglw(SP.nowLocal()))} dari SiParkir UMSIDA.</div></div>` : '';
   const tr = (a, b, bold) => `<tr><td>${a}</td><td class="r">${bold ? '<b>' + b + '</b>' : b}</td></tr>`;
 
+  const pajak = (r) => !!(r.pajak_jasa && (r.ppn_jasa || r.pph23_jasa));
   function tabelBagiHasil(r, persen) {
     return `<table><tbody>
       ${tr('Pendapatan parkir reguler', fmt.rp(r.ppk_parkir))}${tr('Tarif menginap', fmt.rp(r.ppk_menginap))}${tr('Denda kehilangan tiket', fmt.rp(r.ppk_tiket_hilang))}${tr('Tarif umum pelanggaran zonasi', fmt.rp(r.ppk_zonasi))}${tr('Pendapatan lain (iklan, sewa area)', fmt.rp(r.ppk_lain))}
@@ -34,7 +35,9 @@
       ${tr('Pendapatan Neto yang Dapat Dibagihasilkan (PNBH)', fmt.rp(r.pnbh), 1)}
       ${tr('Hak Pengelola ' + persen.pengelola + '%', fmt.rp(r.hak_pengelola))}${tr('Hak RS ' + persen.rs + '% (bruto)', fmt.rp(r.hak_rs_bruto))}
       ${tr('− Kontribusi Dana Cadangan transaksi gratis (' + fmt.n(r.trx_gratis) + ' × ' + fmt.rp(persen.dc) + ')', fmt.rp(-r.dc_gratis))}${r.carry_masuk ? tr('Carry-over bulan lalu', fmt.rp(r.carry_masuk)) : ''}
-      ${tr('Hak RS neto (disetor ke RS)', fmt.rp(r.hak_rs_neto), 1)}${r.carry_keluar ? tr('Carry-over ke bulan berikutnya', fmt.rp(r.carry_keluar)) : ''}${r.tagihan_rs ? tr('Tagihan kepada RS', fmt.rp(r.tagihan_rs)) : ''}
+      ${tr('Hak RS neto' + (pajak(r) ? '' : ' (disetor ke RS)'), fmt.rp(r.hak_rs_neto), 1)}${r.carry_keluar ? tr('Carry-over ke bulan berikutnya', fmt.rp(r.carry_keluar)) : ''}${r.tagihan_rs ? tr('Tagihan kepada RS', fmt.rp(r.tagihan_rs)) : ''}
+      ${pajak(r) ? `${r.ppn_jasa ? tr('− PPN atas jasa pengelolaan: ' + r.tarif_ppn + '% × DPP nilai lain ' + fmt.rp(r.dpp_nl_jasa) + ' (Hak Pengelola ' + fmt.rp(r.dpp_jasa) + '), ditagihkan dengan Faktur Pajak', fmt.rp(-r.ppn_jasa)) : ''}${r.pph23_jasa ? tr('+ PPh Pasal 23 ' + r.tarif_pph23 + '% atas Hak Pengelola, dipotong & disetor PIHAK RUMAH SAKIT', fmt.rp(r.pph23_jasa)) : ''}
+        ${tr('Ditransfer ke PIHAK RUMAH SAKIT', fmt.rp(r.transfer_rs), 1)}${r.tagihan_pajak_rs ? tr('PPN yang masih harus dibayar PIHAK RUMAH SAKIT', fmt.rp(r.tagihan_pajak_rs)) : ''}` : ''}
     </tbody></table>`;
   }
 
@@ -59,7 +62,9 @@
       return `${kop(l, 'Berita Acara Rekonsiliasi Bulanan', d.dok.BA.nomor, d)}
         <p>Pada hari ini, kami yang bertanda tangan di bawah ini, mewakili <b>${esc(d.pihak.rs)}</b> (PIHAK RUMAH SAKIT) dan <b>${esc(d.pihak.pengelola)}</b> (PIHAK PENGELOLA), berdasarkan Perjanjian Kerja Sama Nomor ${esc(d.pihak.nomor_pks || '-')} Pasal 10, telah melakukan rekonsiliasi atas pendapatan pengelolaan parkir periode <b>${esc(d.nama_periode)}</b> dengan hasil sebagai berikut:</p>
         ${tabelBagiHasil(r, d.persen)}
-        <p>Bagian PIHAK RUMAH SAKIT sebesar <b>${fmt.rp(r.hak_rs_neto)}</b> akan disetorkan oleh PIHAK PENGELOLA paling lambat 8 (delapan) Hari Kerja setelah Berita Acara ini ditandatangani${d.pihak.rekening_rs ? ', ke rekening ' + esc(d.pihak.rekening_rs) : ''}. Kontribusi Dana Cadangan bulan ini sebesar ${fmt.rp(r.dc_berbayar + r.dc_gratis)} dibukukan pada rekening khusus Dana Cadangan.</p>
+        <p>Bagian PIHAK RUMAH SAKIT sebesar <b>${fmt.rp(r.hak_rs_neto)}</b>${pajak(r) ? `, setelah diperhitungkan dengan PPN atas jasa pengelolaan sebesar ${fmt.rp(r.ppn_jasa)} yang ditagihkan PIHAK PENGELOLA melalui Faktur Pajak dan PPh Pasal 23 sebesar ${fmt.rp(r.pph23_jasa)} yang dipotong PIHAK RUMAH SAKIT, menjadi <b>${fmt.rp(r.transfer_rs)}</b> dan` : ''} akan disetorkan oleh PIHAK PENGELOLA paling lambat 8 (delapan) Hari Kerja setelah Berita Acara ini ditandatangani${d.pihak.rekening_rs ? ', ke rekening ' + esc(d.pihak.rekening_rs) : ''}. Kontribusi Dana Cadangan bulan ini sebesar ${fmt.rp(r.dc_berbayar + r.dc_gratis)} dibukukan pada rekening khusus Dana Cadangan.</p>
+        ${pajak(r) && r.pph23_jasa ? `<p>PIHAK RUMAH SAKIT menyetorkan PPh Pasal 23 tersebut ke kas negara dan menyerahkan bukti pemotongannya kepada PIHAK PENGELOLA${d.npwp && d.npwp.pengelola ? ' (NPWP ' + esc(d.npwp.pengelola) + ')' : ''}. Masing-masing pihak menanggung pajak atas penghasilan yang menjadi haknya (Pasal 26 ayat 1).</p>` : ''}
+        ${r.tagihan_pajak_rs ? `<p>Karena bagian PIHAK RUMAH SAKIT bulan ini tidak mencukupi, PPN sebesar ${fmt.rp(r.tagihan_pajak_rs)} dibayar PIHAK RUMAH SAKIT kepada PIHAK PENGELOLA.</p>` : ''}
         <p>Demikian Berita Acara ini dibuat dengan sebenarnya dalam rangkap 2 (dua), masing-masing mempunyai kekuatan hukum yang sama.</p>
         <div class="ttd"><div>PIHAK RUMAH SAKIT<br>${esc(d.pihak.rs)}<div class="sp"></div>( ........................................ )<br>Pejabat penghubung</div><div>PIHAK PENGELOLA<br>${esc(d.pihak.pengelola)}<div class="sp"></div>( ........................................ )<br>Direktur</div></div>
         ${qrBlok(q, d.dok.BA.kode, 'Nilai utama (Hak RS neto): ' + fmt.rp(r.hak_rs_neto))}`;

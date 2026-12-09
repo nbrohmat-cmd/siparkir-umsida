@@ -165,12 +165,32 @@
       tb.innerHTML = UI.panel({ t: 'Daftar Pengeluaran Operasional — ' + fmt.per(S.periode), i: 'fa-receipt', p0: true, body: '<div data-t></div>' });
       UI.entity($('[data-t]', tb), 'pengeluaran', { params: () => ({ periode: S.periode, lokasi: S.lokasi === 'SEMUA' ? undefined : undefined }), fileKat: 'nota', size: 15, defaults: { tanggal: SP.today(), metode_bayar: 'Transfer', id_lokasi: 'SEMUA' },
         tools: can.role('ADMIN_KEU', 'SUPER_ADMIN') && !S.viewAs ? '<button class="btn btn-sm btn-biru" data-gen2><i class="fa-solid fa-calendar-plus"></i> Buat Biaya Rutin</button>' : '',
-        cols: [{ k: 'tanggal', l: 'Tanggal', t: 'tgl' }, { k: 'kode_kategori', l: 'Kategori', f: (v) => `<span class="tag">${esc((SP.master('kategori').find((k) => k.kode === v) || {}).nama || v)}</span>` }, { k: 'uraian', l: 'Uraian', f: (v, r) => esc(v) + (r.pos_anggaran ? ` <span class="tag" title="Pos anggaran OPEX">${esc(r.pos_anggaran)}</span>` : '') }, { k: 'id_lokasi', l: 'Lokasi', t: 'lok' }, { k: 'vendor', l: 'Vendor' }, { k: 'nominal', l: 'Nominal', t: 'rp', sum: true }, { k: 'bukti', l: 'Nota', t: 'file', sort: false }, { k: 'status', l: 'Status', t: 'badge' }],
-        formNote: () => UI.callout('fa-circle-info', `BR-05: biaya operasional tidak mengurangi PNBH. BR-20: di atas ${fmt.rp(S.boot.set.BATAS_SETUJU_PENGELUARAN || 1000000)} wajib disetujui Pimpinan sebelum dibayar. CAPEX dicatat di menu Aset & CAPEX.`, 'biru'),
+        cols: [{ k: 'tanggal', l: 'Tanggal', t: 'tgl' }, { k: 'kode_kategori', l: 'Kategori', f: (v) => `<span class="tag">${esc((SP.master('kategori').find((k) => k.kode === v) || {}).nama || v)}</span>` }, { k: 'uraian', l: 'Uraian', f: (v, r) => esc(v) + (r.pos_anggaran ? ` <span class="tag" title="Pos anggaran OPEX">${esc(r.pos_anggaran)}</span>` : '') }, { k: 'id_lokasi', l: 'Lokasi', t: 'lok' }, { k: 'vendor', l: 'Vendor' }, { k: 'nominal', l: 'Nominal', t: 'rp', sum: true },
+          { k: 'ppn_masukan', l: 'PPN masukan', t: 'rp', sum: true }, { k: 'pph23', l: 'PPh 23', t: 'rp', sum: true }, { k: 'dibayar_vendor', l: 'Dibayar', t: 'rp', f: (v, r) => fmt.rp(v || r.nominal) }, { k: 'bukti', l: 'Nota', t: 'file', sort: false }, { k: 'status', l: 'Status', t: 'badge' }],
+        formNote: () => UI.callout('fa-circle-info', `BR-05: biaya operasional tidak mengurangi PNBH. BR-20: di atas ${fmt.rp(S.boot.set.BATAS_SETUJU_PENGELUARAN || 1000000)} wajib disetujui Pimpinan sebelum dibayar. CAPEX dicatat di menu Aset & CAPEX.<div class="mt-1"><b>Pajak:</b> isi <b>Nominal</b> sebelum PPN. PPN masukan dari Faktur Pajak vendor PKP bisa dikreditkan di SPT Masa PPN. Untuk jasa/sewa dari vendor badan usaha, pilih PPh 23 — dipotong dari pembayaran dan disetor Pengelola paling lambat tanggal 15 bulan berikutnya.</div>`, 'biru'),
+        afterForm: (m) => pajakVendorForm(m),
         canEdit: (r) => ['Draft', 'Ditolak', 'Diajukan'].indexOf(r.status) > -1, canDel: (r) => ['Draft', 'Ditolak'].indexOf(r.status) > -1 });
       tb.addEventListener('click', async (e) => { const g = e.target.closest('[data-gen2]'); if (g) { await UI.run(g, () => API.call('keu.buatBerulang', { periode: S.periode }), (r) => r.dibuat + ' pengeluaran draf dibuat'); SP.App.render(); } });
     }
   };
+  /** Ringkasan pajak langsung di formulir pengeluaran: PPh 23 & nilai yang dibayar ke vendor */
+  function pajakVendorForm(m) {
+    const q = (n) => m.$(`[name="${n}"]`);
+    if (!q('nominal') || !q('jenis_pph')) return;
+    const box = document.createElement('div'); box.className = 'mt-2'; m.$('form').after(box);
+    const tarifPpn = () => { const t = Number(S.boot.set.PPN_TARIF || 12), r = String(S.boot.set.PPN_DPP_NILAI_LAIN || '').match(/^\s*(\d+(?:[.,]\d+)?)\s*\/\s*(\d+(?:[.,]\d+)?)/); return r ? t * Number(r[1].replace(',', '.')) / Number(r[2].replace(',', '.')) : t; };
+    // tombol dibuat sekali (tidak digambar ulang) agar klik tidak hilang saat isian lain memicu 'change'
+    box.innerHTML = `<div class="mini l-biru"><div class="d-flex flex-wrap gap-3 align-items-center fs-13"><span data-sum class="d-flex flex-wrap gap-3"></span>
+      ${q('ppn_masukan') ? `<button type="button" class="btn btn-xs btn-garis ms-auto" data-ppn>Isi PPN ${String(Math.round(tarifPpn() * 100) / 100).replace('.', ',')}% dari nominal</button>` : ''}</div></div>`;
+    const sum = box.querySelector('[data-sum]');
+    const hitung = () => {
+      const nom = UI.parseRp(q('nominal').value) || 0, ppn = UI.parseRp((q('ppn_masukan') || {}).value || '') || 0, j = q('jenis_pph').value || '';
+      const t = Number(((j.match(/(\d+(?:[.,]\d+)?)%/) || [])[1] || '0').replace(',', '.')), pph = Math.floor(nom * t / 100);
+      sum.innerHTML = `<span>Nominal ${fmt.rp(nom)}</span><span>+ PPN masukan ${fmt.rp(ppn)}</span><span class="text-merah">− PPh 23 ${fmt.rp(pph)}</span><b>= Dibayar ke vendor ${fmt.rp(nom + ppn - pph)}</b>`;
+    };
+    const b = box.querySelector('[data-ppn]'); if (b) b.onclick = () => { q('ppn_masukan').value = fmt.n(Math.floor((UI.parseRp(q('nominal').value) || 0) * tarifPpn() / 100)); hitung(); };
+    m.el.addEventListener('input', hitung); m.el.addEventListener('change', hitung); hitung();
+  }
   function labaRugi(el, ctx) {
     const th = S.periode.slice(0, 4);
     el.innerHTML = UI.skBox(2);
@@ -198,7 +218,7 @@
       const bisa = can.role('ADMIN_KEU', 'SUPER_ADMIN') && !S.viewAs;
       el.innerHTML = `<div data-k>${UI.skKpi(4)}</div>${bisa ? '<div class="d-flex gap-2 mb-3 flex-wrap"><button class="btn btn-hijau" data-imp><i class="fa-solid fa-file-import"></i> Impor Mutasi Rekening (CSV/XLSX)</button><button class="btn btn-abu" data-tplbank><i class="fa-solid fa-file-arrow-down"></i> Unduh Templat</button><button class="btn btn-biru" data-auto><i class="fa-solid fa-wand-magic-sparkles"></i> Cocokkan Otomatis</button></div>' : ''}
         <div data-dc></div>${UI.panel({ t: 'Mutasi Rekening — ' + fmt.per(S.periode), i: 'fa-building-columns', p0: true, body: '<div data-t></div>' })}`;
-      const rekOps = (SP.master('rekening').find((r) => r.fungsi === 'Operasional' && r.aktif !== false) || {}).id_rekening || '';
+      const rekAkt = SP.master('rekening').filter((r) => r.aktif !== false), rekOps = ((rekAkt.find((r) => r.fungsi === 'Penampungan') || rekAkt.find((r) => r.fungsi === 'Operasional')) || {}).id_rekening || '';
       const ent = UI.entity($('[data-t]', el), 'mutasiBank', { params: () => ({ periode: S.periode }), size: 20, edit: false, addLabel: 'Catat Mutasi / Setoran',
         defaults: { tanggal: SP.today(), rekening: rekOps },
         formFields: (f) => f.filter((x) => ['id', 'ref_cocok', 'status_cocok', 'id_batch'].indexOf(x.n) === -1),
@@ -242,7 +262,7 @@
     const map = { tanggal: tebak(/tanggal|date|tgl/i), keterangan_bank: tebak(/ket|desc|uraian|remark/i), debit: tebak(/debit|debet|keluar|db/i), kredit: tebak(/kredit|credit|masuk|cr/i), saldo: tebak(/saldo|balance/i) };
     const sel = (k) => `<select class="form-select form-select-sm" data-m="${k}"><option value="">—</option>${H.map((h) => `<option ${map[k] === h ? 'selected' : ''}>${esc(h)}</option>`).join('')}</select>`;
     const m = UI.modal({ title: 'Impor Mutasi Rekening — ' + esc(file.name), size: 'lg', static: true,
-      body: `<div class="row g-2 mb-2"><div class="col-md-6"><label class="form-label">Rekening</label><select class="form-select" data-rek>${SP.master('rekening').filter((r) => r.aktif !== false).map((r) => `<option value="${esc(r.id_rekening)}">${esc(r.nama)}${r.bank ? ' · ' + esc(r.bank) : ''}${r.no_rekening ? ' ' + esc(r.no_rekening) : ''} (${esc(r.fungsi)})</option>`).join('')}</select></div></div>
+      body: `<div class="row g-2 mb-2"><div class="col-md-6"><label class="form-label">Rekening</label><select class="form-select" data-rek>${SP.master('rekening').filter((r) => r.aktif !== false && ['Rumah Sakit', 'Pajak Daerah'].indexOf(r.fungsi) === -1).sort((a, b) => (b.fungsi === 'Penampungan') - (a.fungsi === 'Penampungan')).map((r) => `<option value="${esc(r.id_rekening)}">${esc(r.nama)}${r.bank ? ' · ' + esc(r.bank) : ''}${r.no_rekening ? ' ' + esc(r.no_rekening) : ''} (${esc(r.fungsi)})</option>`).join('')}</select></div></div>
         <div class="row g-2">${['tanggal', 'keterangan_bank', 'debit', 'kredit', 'saldo'].map((k) => `<div class="col-md-4"><label class="form-label fs-12">${k.replace('_bank', '')}</label>${sel(k)}</div>`).join('')}</div>
         <div class="form-text mt-2">${rows.length} baris terbaca. Duplikat (tanggal+keterangan+nominal+saldo) dilewati otomatis; settlement QRIS & setoran tunai dikenali dari kata kunci keterangan.</div>`,
       foot: '<button class="btn btn-abu" data-x>Batal</button><button class="btn btn-hijau" data-go>Impor</button>' });
@@ -318,4 +338,138 @@
       const t = $('[data-t]', el); if (t) UI.entity(t, 'pbjt', { fileKat: 'laporan', defaults: { periode: SP.addMonth(SP.periodeNow(), -1), status: 'Belum Setor' } });
     }
   };
+
+  // =====================================================================
+  //  PAJAK PUSAT — PPN & PPh 23 atas jasa pengelolaan, PPN masukan & PPh 23 vendor, pajak masa
+  // =====================================================================
+  SP.Pages.pajak = {
+    title: 'Pajak (PPN & PPh 23)', sub: 'Bagian 75% Pengelola = imbalan jasa pengelolaan parkir: PPN ditagihkan ke RS, PPh 23 dipotong RS (PMK 131/2024, PMK 141/2015, PMK 81/2024)',
+    render(el, p, ctx) {
+      const isRS = can.role('RS_UMSIDA'), ro = !!S.viewAs;
+      const tab = isRS ? 'jasa' : (p.tab || 'jasa'), th = String(p.tahun || S.periode.slice(0, 4));
+      const bisaFaktur = can.role('ADMIN_KEU', 'PIMPINAN', 'SUPER_ADMIN') && !ro, bisaBupot = can.role('RS_UMSIDA', 'ADMIN_KEU', 'SUPER_ADMIN') && !ro, bisaSetor = can.role('ADMIN_KEU', 'SUPER_ADMIN') && !ro;
+      const thn = [Number(SP.today().slice(0, 4)) - 1, Number(SP.today().slice(0, 4))].map(String); if (thn.indexOf(th) === -1) thn.unshift(th);
+      el.innerHTML = `<div class="panel p-polos"><div class="panel-b d-flex gap-2 align-items-center flex-wrap"><span class="fw-600 fs-12 muted">TAHUN</span><select class="form-select form-select-sm" style="max-width:110px" data-th>${thn.map((y) => `<option ${y === th ? 'selected' : ''}>${y}</option>`).join('')}</select>
+        <div class="flex-fill"></div>${!isRS ? '<button class="btn btn-sm btn-garis" data-xlsall><i class="fa-solid fa-file-excel"></i> Unduh Excel ' + th + '</button>' : ''}</div></div>
+        <div data-k>${UI.skKpi(4)}</div>${isRS ? '' : UI.tabs([{ id: 'jasa', t: 'Jasa Pengelolaan (Faktur & Bukti Potong)', i: 'fa-handshake' }, { id: 'masa', t: 'Pajak Masa Pengelola', i: 'fa-calendar-days' }], tab)}<div data-tb>${UI.skBox(1)}</div>`;
+      $('[data-th]', el).onchange = (e) => Router.go('pajak', { tab, tahun: e.target.value });
+      $$('[data-tab]', el).forEach((b) => b.onclick = () => Router.go('pajak', { tab: b.dataset.tab, tahun: th }));
+      const tb = $('[data-tb]', el);
+      const load = (force) => { if (force) SP.Cache.drop('pajak.'); API.swr('pajak.jasa', { tahun: th }, (d) => { if (ctx.live()) { el._j = d; kpi(d); if (tab === 'jasa') jasa(d); } }, { ttl: force ? 0 : 10000, onError: (e) => { tb.innerHTML = UI.callout('fa-circle-xmark', esc(e.message), 'merah'); } }); if (tab === 'masa') API.swr('pajak.masa', { tahun: th }, (d) => { if (ctx.live()) { el._m = d; masa(d); } }, { ttl: force ? 0 : 10000, onError: (e) => { tb.innerHTML = UI.callout('fa-circle-xmark', esc(e.message), 'merah'); } }); };
+      function kpi(d) {
+        const t = d.total, q = d.param;
+        $('[data-k]', el).innerHTML = `<div class="row g-3 mb-1"><div class="col-sm-6 col-xl-3">${UI.kpi({ v: fmt.rp(t.ppn), l: 'PPN atas Jasa Pengelolaan ' + th, sub: q.pkp ? q.tarif_ppn + '% × DPP nilai lain ' + (q.dpp_rasio || 'penuh') : 'Pengelola bukan PKP', c: 'biru', i: 'fa-file-invoice-dollar' })}</div>
+          <div class="col-sm-6 col-xl-3">${UI.kpi({ v: fmt.rp(t.pph23), l: 'PPh 23 Dipotong RS ' + th, sub: q.tarif_pph23 + '% × bagian Pengelola (sebelum PPN)', c: 'aqua', i: 'fa-receipt' })}</div>
+          <div class="col-sm-6 col-xl-3">${UI.kpi({ v: d.belum_faktur.length + '<small>periode</small>', l: 'Faktur Pajak Belum Dibuat', sub: d.belum_faktur.length ? d.belum_faktur.map((x) => fmt.per(x.periode)).join(', ') : 'Semua periode terbit sudah difakturkan', c: d.belum_faktur.length ? 'oranye' : 'hijau', i: 'fa-file-circle-exclamation' })}</div>
+          <div class="col-sm-6 col-xl-3">${UI.kpi({ v: d.belum_bupot.length + '<small>periode</small>', l: 'Bukti Potong Belum Diterima', sub: d.belum_bupot.length ? d.belum_bupot.map((x) => fmt.per(x.periode)).join(', ') : 'Lengkap', c: d.belum_bupot.length ? 'oranye' : 'hijau', i: 'fa-file-signature' })}</div></div>`;
+      }
+      function jasa(d) {
+        const q = d.param;
+        tb.innerHTML = UI.callout('fa-scale-balanced', isRS
+          ? `Bagian ${S.boot.set.PERSEN_PENGELOLA || 75}% Pengelola adalah imbalan jasa pengelolaan parkir. Pengelola menerbitkan <b>Faktur Pajak PPN</b> kepada RS (${q.pkp ? q.tarif_ppn + '% × DPP nilai lain ' + esc(q.dpp_rasio || 'penuh') : 'Pengelola bukan PKP'}), dan RS <b>memotong PPh 23 ${q.tarif_pph23}%</b> lalu menyerahkan bukti potongnya. Karena seluruh pendapatan berada di rekening penampungan, keduanya sudah diperhitungkan pada transfer bagian RS: <b>ditransfer = hak RS neto − PPN + PPh 23</b>. Setelah menyetor PPh 23, catat nomor bukti potong di tabel ini.`
+          : `<b>Alur:</b> tutup buku menghitung PPN (${q.pkp ? q.tarif_ppn + '% × DPP nilai lain ' + esc(q.dpp_rasio || 'penuh') : 'bukan PKP'}) & PPh 23 ${q.tarif_pph23}% atas bagian Pengelola → BA dikonfirmasi → buat Faktur Pajak di Coretax & catat nomornya di sini → RS memotong PPh 23 & mengirim bukti potong → transfer bagian RS neto (hak RS neto − PPN + PPh 23). NPWP Pengelola: <b>${esc(q.npwp_pengelola || 'belum diisi')}</b> · NPWP RS: <b>${esc(q.npwp_rs || 'belum diisi')}</b>${!q.npwp_pengelola || !q.npwp_rs ? ' — isi di Pengaturan → Parameter Bisnis.' : ''}`, 'biru')
+          + UI.panel({ t: 'PPN & PPh 23 atas Jasa Pengelolaan Parkir — ' + th, i: 'fa-handshake', p0: true, body: '<div data-t></div>',
+            foot: '<span>DPP = bagian Pengelola ' + (S.boot.set.PERSEN_PENGELOLA || 75) + '% × PNBH. Nilai dibekukan saat tutup buku dihitung; perubahan parameter pajak berlaku untuk hitung berikutnya.</span>' });
+        UI.table($('[data-t]', tb), { key: 'periode', rows: d.baris, search: false, size: 12, excel: isRS ? 'Pajak_Jasa_Parkir_' + th : null,
+          cols: [{ k: 'periode', l: 'Periode', f: (v, r) => `<b>${fmt.per(v)}</b><div>${UI.badge(r.status_rekon)}</div>` },
+            { k: 'dpp', l: 'DPP (bagian Pengelola)', t: 'rp', sum: true },
+            { k: 'ppn', l: 'PPN', t: 'rp', f: (v, r) => fmt.rp(v) + (r.dpp_nl && r.dpp_nl !== r.dpp ? `<div class="fs-11 muted">DPP NL ${fmt.rp(r.dpp_nl)}</div>` : ''), sum: true },
+            { k: 'pph23', l: 'PPh 23', t: 'rp', sum: true },
+            { k: 'transfer_rs', l: 'Ditransfer ke RS', t: 'rp', f: (v, r) => `<b>${fmt.rp(v)}</b><div class="fs-11 muted">hak neto ${fmt.rp(r.hak_rs_neto)}</div>${r.tagihan_pajak_rs ? `<div class="fs-11 text-merah">RS kurang bayar PPN ${fmt.rp(r.tagihan_pajak_rs)}</div>` : ''}` },
+            { k: 'status_faktur', l: 'Faktur Pajak', f: (v, r) => UI.badge(v) + (r.no_faktur ? `<div class="fs-11">${esc(r.no_faktur)}<br>${fmt.tgl(r.tgl_faktur)}</div>` : '') + (r.file_faktur ? ` <a href="#" data-view="${esc(r.file_faktur)}" class="fs-11"><i class="fa-solid fa-paperclip"></i></a>` : '') },
+            { k: 'status_bupot', l: 'Bukti Potong PPh 23', f: (v, r) => UI.badge(v) + (r.no_bupot ? `<div class="fs-11">${esc(r.no_bupot)}<br>${fmt.tgl(r.tgl_bupot)} · ${fmt.rp(r.nilai_bupot)}</div>` : r.pph23 && r.status_bupot !== 'Menunggu terbit' ? `<div class="fs-11 muted">lapor paling lambat ${fmt.tgl(r.tenggat_bupot)}</div>` : '') + (r.file_bupot ? ` <a href="#" data-view="${esc(r.file_bupot)}" class="fs-11"><i class="fa-solid fa-paperclip"></i></a>` : '') },
+            { k: '_aksi', l: '', sort: false, f: (v, r) => {
+              const b = [];
+              if (bisaFaktur && r.ppn && r.status_faktur !== 'Menunggu terbit') b.push(`<button class="btn btn-xs ${r.no_faktur ? 'btn-garis' : 'btn-biru'}" data-faktur="${r.periode}" style="white-space:nowrap"><i class="fa-solid fa-file-invoice"></i> ${r.no_faktur ? 'Ubah' : 'Catat'} Faktur</button>`);
+              if (bisaBupot && r.pph23 && r.status_bupot !== 'Menunggu terbit') b.push(`<button class="btn btn-xs ${r.no_bupot && r.status_bupot !== 'Selisih' ? 'btn-garis' : 'btn-hijau'}" data-bupot="${r.periode}" style="white-space:nowrap"><i class="fa-solid fa-file-signature"></i> ${r.no_bupot ? 'Ubah' : 'Catat'} Bukti Potong</button>`);
+              return `<div class="d-flex flex-column gap-1 align-items-end">${b.join('')}</div>`;
+            } }] });
+      }
+      function masa(d) {
+        tb.innerHTML = UI.callout('fa-circle-info', '<b>Kontribusi parkir pada SPT Masa Pengelola.</b> SPT Masa PPN dan SPT Masa PPh Unifikasi Pengelola mencakup seluruh usahanya; tabel ini hanya transaksi parkir RS UMSIDA. PPN keluaran masuk ke masa sesuai <b>tanggal Faktur Pajak</b>; PPN masukan & PPh 23 vendor dari pengeluaran berstatus Disetujui/Dibayar. Tenggat (PMK 81/2024): PPh 23 setor tgl 15 & lapor tgl 20 bulan berikutnya; PPN setor & lapor akhir bulan berikutnya — digeser ke hari kerja berikutnya bila libur.', 'biru')
+          + UI.panel({ t: 'Pajak Masa ' + th, i: 'fa-calendar-days', p0: true, body: d.masa.length ? '<div data-t></div>' : `<div class="p-3">${UI.empty('Belum ada transaksi pajak parkir di tahun ' + th)}</div>` });
+        if (!d.masa.length) return;
+        const st = (x, t1, t2) => `${UI.badge(x.status)}<div class="fs-11 muted">${x.tgl_setor ? 'setor ' + fmt.tgl(x.tgl_setor) + (x.ntpn ? ' · NTPN ' + esc(x.ntpn) : '') : 'setor ≤ ' + fmt.tgl(t1)}<br>${x.tgl_lapor ? 'lapor ' + fmt.tgl(x.tgl_lapor) + (x.no_bpe ? ' · ' + esc(x.no_bpe) : '') : 'lapor ≤ ' + fmt.tgl(t2)}</div>`;
+        UI.table($('[data-t]', tb), { key: 'masa', rows: d.masa, search: false, size: 12, sort: 'masa', dir: 1,
+          cols: [{ k: 'masa', l: 'Masa', t: 'month' },
+            { k: 'ppn_keluaran', l: 'PPN keluaran', t: 'rp', f: (v, r) => fmt.rp(v) + (r.faktur.length ? `<div class="fs-11 muted">${r.faktur.map((f) => 'jasa ' + fmt.per(f.periode)).join(', ')}</div>` : ''), sum: true },
+            { k: 'ppn_masukan', l: 'PPN masukan', t: 'rp', f: (v, r) => fmt.rp(v) + (r.n_faktur_masukan ? `<div class="fs-11 muted">${r.n_faktur_masukan} faktur vendor</div>` : ''), sum: true },
+            { k: 'ppn_kurang_bayar', l: 'PPN kurang/(lebih) bayar', t: 'rp', f: (v) => `<b class="${v < 0 ? 'text-hijau' : ''}">${v < 0 ? '(' + fmt.rp(-v) + ')' : fmt.rp(v)}</b>`, sum: true },
+            { k: '_sp', l: 'SPT Masa PPN', sort: false, f: (v, r) => st(r.ppn, r.tenggat.ppn_setor, r.tenggat.ppn_lapor) },
+            { k: 'pph23_vendor', l: 'PPh 23 dipotong dari vendor', t: 'rp', f: (v, r) => fmt.rp(v) + (r.n_bupot_vendor ? `<div class="fs-11 muted">${r.n_bupot_vendor} bukti potong</div>` : ''), sum: true },
+            { k: '_s23', l: 'SPT Masa PPh Unifikasi', sort: false, f: (v, r) => st(r.pph23, r.tenggat.pph23_setor, r.tenggat.pph23_lapor) },
+            { k: 'kredit_pph23', l: 'Kredit PPh 23 (dipotong RS)', t: 'rp', sum: true },
+            { k: '_aksi', l: '', sort: false, f: (v, r) => `<div class="d-flex flex-column gap-1 align-items-end">${bisaSetor && r.ppn.status !== 'Bukan PKP' && r.ppn.status !== 'Tidak ada transaksi' ? `<button class="btn btn-xs btn-biru" data-setor="PPN|${r.masa}" style="white-space:nowrap"><i class="fa-solid fa-landmark"></i> PPN</button>` : ''}${bisaSetor && r.pph23.status !== 'Tidak ada transaksi' ? `<button class="btn btn-xs btn-biru" data-setor="PPH23|${r.masa}" style="white-space:nowrap"><i class="fa-solid fa-landmark"></i> PPh 23</button>` : ''}${r.n_faktur_masukan || r.n_bupot_vendor ? `<button class="btn btn-xs btn-garis" data-rinci="${r.masa}" style="white-space:nowrap"><i class="fa-solid fa-list"></i> Rincian</button>` : ''}</div>` }] });
+      }
+      load();
+      el.addEventListener('click', async (e) => {
+        const v = e.target.closest('[data-view]'); if (v) { e.preventDefault(); return UI.viewFile(v.dataset.view); }
+        const t = e.target.closest('button'); if (!t) return;
+        if (t.matches('[data-faktur]')) catatFaktur((el._j.baris || []).find((x) => x.periode === t.dataset.faktur), el._j.param, () => load(true));
+        if (t.matches('[data-bupot]')) catatBupot((el._j.baris || []).find((x) => x.periode === t.dataset.bupot), () => load(true));
+        if (t.matches('[data-setor]')) { const [j, m] = t.dataset.setor.split('|'); catatSetorPajak(j, (el._m.masa || []).find((x) => x.masa === m), () => load(true)); }
+        if (t.matches('[data-rinci]')) rincianVendor(t.dataset.rinci);
+        if (t.matches('[data-xlsall]')) await UI.run(t, () => unduhPajak(th));
+      });
+    }
+  };
+  function catatFaktur(r, q, done) {
+    if (!r) return;
+    const f = [{ n: 'no_faktur', l: 'Nomor Faktur Pajak (Coretax)', t: 'text', req: true, max: 40 }, { n: 'tgl_faktur', l: 'Tanggal Faktur', t: 'date', req: true }, { n: 'file_faktur', l: 'Berkas Faktur (PDF)', t: 'file' }];
+    const m = UI.modal({ title: 'Faktur Pajak jasa pengelolaan — ' + fmt.per(r.periode),
+      body: UI.callout('fa-file-invoice-dollar', `<table class="tbl mb-0"><tbody><tr><td>DPP (bagian Pengelola)</td><td class="num">${fmt.rp(r.dpp)}</td></tr>${r.dpp_nl !== r.dpp ? `<tr><td>DPP nilai lain</td><td class="num">${fmt.rp(r.dpp_nl)}</td></tr>` : ''}<tr><td><b>PPN ${r.tarif_ppn}%</b></td><td class="num"><b>${fmt.rp(r.ppn)}</b></td></tr></tbody></table>
+        <div class="fs-12 mt-1">Pembeli: ${esc(S.boot.set.NAMA_RS || 'RS')} · NPWP ${esc(q.npwp_rs || '—')}. Masa PPN mengikuti tanggal faktur.</div>`, 'biru') + UI.form(f, { no_faktur: r.no_faktur, tgl_faktur: r.tgl_faktur || SP.today(), file_faktur: r.file_faktur }, { cols: 1, fileKat: 'laporan' }),
+      foot: '<button class="btn btn-abu" data-x>Batal</button><button class="btn btn-biru" data-ok><i class="fa-solid fa-check"></i> Simpan & beri tahu RS</button>' });
+    UI.bindForm(m.el);
+    m.$('[data-ok]').onclick = async (e) => { const v = UI.readForm(m.el, f); if (!UI.validate(m.el, f, v)) return; v.periode = r.periode; try { await UI.run(e.currentTarget, () => API.call('pajak.catatFaktur', v), 'Faktur dicatat — RS diberi tahu'); m.close(); done(); } catch (x) { } };
+  }
+  function catatBupot(r, done) {
+    if (!r) return;
+    const f = [{ n: 'no_bupot', l: 'Nomor bukti potong PPh 23', t: 'text', req: true, max: 40 }, { n: 'tgl_bupot', l: 'Tanggal bukti potong', t: 'date', req: true }, { n: 'nilai_bupot', l: 'PPh 23 dipotong', t: 'money', req: true }, { n: 'file_bupot', l: 'Berkas bukti potong (PDF)', t: 'file' }];
+    const m = UI.modal({ title: 'Bukti potong PPh 23 — ' + fmt.per(r.periode),
+      body: UI.callout('fa-receipt', `PPh 23 ${r.tarif_pph23}% × ${fmt.rp(r.dpp)} = <b>${fmt.rp(r.pph23)}</b>. Disetor RS paling lambat tanggal 15 dan dilaporkan paling lambat tanggal 20 bulan berikutnya setelah masa pemotongan. Nilai ini sudah ditambahkan pada transfer bagian RS.`, 'biru') +
+        UI.form(f, { no_bupot: r.no_bupot, tgl_bupot: r.tgl_bupot || SP.today(), nilai_bupot: r.nilai_bupot || r.pph23, file_bupot: r.file_bupot }, { cols: 1, fileKat: 'laporan' }),
+      foot: '<button class="btn btn-abu" data-x>Batal</button><button class="btn btn-hijau" data-ok><i class="fa-solid fa-check"></i> Simpan</button>' });
+    UI.bindForm(m.el);
+    m.$('[data-ok]').onclick = async (e) => { const v = UI.readForm(m.el, f); if (!UI.validate(m.el, f, v)) return; v.periode = r.periode; try { await UI.run(e.currentTarget, () => API.call('pajak.catatBupot', v), (x) => x.status_bupot === 'Selisih' ? 'Tersimpan — nilai berbeda dari perhitungan, Admin diberi tahu' : 'Bukti potong dicatat'); m.close(); done(); } catch (x) { } };
+  }
+  function catatSetorPajak(jenis, r, done) {
+    if (!r) return;
+    const x = jenis === 'PPN' ? r.ppn : r.pph23, t = r.tenggat, nama = jenis === 'PPN' ? 'SPT Masa PPN' : 'SPT Masa PPh Unifikasi (PPh 23)';
+    const f = [{ n: 'tgl_setor', l: 'Tanggal setor', t: 'date' }, { n: 'ntpn', l: 'NTPN (16 karakter)', t: 'text', max: 20 }, { n: 'tgl_lapor', l: 'Tanggal lapor SPT', t: 'date' }, { n: 'no_bpe', l: 'Nomor BPE', t: 'text', max: 60 }, { n: 'bukti', l: 'Bukti setor / BPE', t: 'file' }];
+    const m = UI.modal({ title: nama + ' — ' + fmt.per(r.masa),
+      body: UI.callout('fa-landmark', `Kontribusi parkir: <b>${fmt.rp(x.terutang)}</b>${jenis === 'PPN' ? ` (PPN keluaran ${fmt.rp(r.ppn_keluaran)} − masukan ${fmt.rp(r.ppn_masukan)})` : ''}. Tenggat setor ${fmt.tgl(jenis === 'PPN' ? t.ppn_setor : t.pph23_setor)}, lapor ${fmt.tgl(jenis === 'PPN' ? t.ppn_lapor : t.pph23_lapor)}. Bila SPT Pengelola juga memuat usaha lain, isi NTPN setoran gabungannya.`, 'biru') +
+        UI.form(f, x, { cols: 2, fileKat: 'laporan' }) + '<div class="form-text">Isi tanggal setor + NTPN, atau tanggal lapor + nomor BPE (boleh keduanya).</div>',
+      foot: '<button class="btn btn-abu" data-x>Batal</button><button class="btn btn-biru" data-ok><i class="fa-solid fa-check"></i> Simpan</button>' });
+    UI.bindForm(m.el);
+    m.$('[data-ok]').onclick = async (e) => { const v = UI.readForm(m.el, f); v.masa = r.masa; v.jenis = jenis; v.terutang = x.terutang; try { await UI.run(e.currentTarget, () => API.call('pajak.catatSetor', v), 'Tersimpan'); m.close(); done(); } catch (er) { } };
+  }
+  async function rincianVendor(masa) {
+    const m = UI.modal({ title: 'Rincian PPN masukan & PPh 23 vendor — ' + fmt.per(masa), size: 'xl', body: UI.skBox(1) });
+    try {
+      const rows = await API.get('pajak.rincianVendor', { masa }, { force: true });
+      m.$('.md-b').innerHTML = '<div data-t></div>';
+      UI.table(m.$('[data-t]'), { key: 'id', rows, search: false, size: 20, excel: 'Rincian_Pajak_Vendor_' + masa,
+        cols: [{ k: 'tanggal', l: 'Tanggal', t: 'tgl' }, { k: 'vendor', l: 'Vendor' }, { k: 'npwp_vendor', l: 'NPWP/NIK' }, { k: 'uraian', l: 'Uraian' }, { k: 'nominal', l: 'DPP', t: 'rp', sum: true },
+          { k: 'ppn_masukan', l: 'PPN masukan', t: 'rp', sum: true }, { k: 'no_faktur_masukan', l: 'No. faktur' }, { k: 'jenis_pph', l: 'PPh' }, { k: 'pph23', l: 'PPh 23', t: 'rp', sum: true }, { k: 'no_bupot', l: 'No. bukti potong' }, { k: 'status', l: 'Status', t: 'badge' }] });
+    } catch (e) { m.$('.md-b').innerHTML = UI.callout('fa-circle-xmark', esc(e.message), 'merah'); }
+  }
+  async function unduhPajak(th) {
+    const [j, ms] = await Promise.all([API.get('pajak.jasa', { tahun: th }, { force: true }), API.get('pajak.masa', { tahun: th }, { force: true })]);
+    const vend = []; for (const x of ms.masa) if (x.n_faktur_masukan || x.n_bupot_vendor) (await API.get('pajak.rincianVendor', { masa: x.masa }, { force: true })).forEach((r) => vend.push(Object.assign({ masa: x.masa }, r)));
+    const X = await Lib.xlsx(), wb = X.utils.book_new();
+    const sh = (aoa, w, nm) => { const s = X.utils.aoa_to_sheet(aoa); s['!cols'] = w.map((c) => ({ wch: c })); X.utils.book_append_sheet(wb, s, nm); };
+    sh([['PPN & PPh 23 ATAS JASA PENGELOLAAN PARKIR — ' + th], ['NPWP Pengelola', j.param.npwp_pengelola, 'NPWP RS', j.param.npwp_rs], [],
+      ['Periode jasa', 'Status tutup buku', 'DPP (bagian Pengelola)', 'DPP nilai lain', 'Tarif PPN %', 'PPN', 'Tarif PPh 23 %', 'PPh 23', 'Hak RS neto', 'Ditransfer ke RS', 'Kurang bayar PPN oleh RS', 'No. Faktur', 'Tgl Faktur', 'No. Bukti Potong', 'Tgl Bukti Potong', 'Nilai Bukti Potong']]
+      .concat(j.baris.slice().reverse().map((r) => [r.periode, r.status_rekon, r.dpp, r.dpp_nl, r.tarif_ppn, r.ppn, r.tarif_pph23, r.pph23, r.hak_rs_neto, r.transfer_rs, r.tagihan_pajak_rs, r.no_faktur, r.tgl_faktur, r.no_bupot, r.tgl_bupot, r.nilai_bupot])),
+      [12, 16, 18, 16, 10, 14, 12, 14, 14, 16, 16, 22, 12, 20, 12, 14], 'Jasa Pengelolaan');
+    sh([['REKAP PAJAK MASA (KONTRIBUSI PARKIR) — ' + th], [],
+      ['Masa', 'PPN keluaran', 'PPN masukan', 'PPN kurang/(lebih) bayar', 'Status PPN', 'Tgl setor PPN', 'NTPN PPN', 'Tgl lapor PPN', 'BPE PPN', 'PPh 23 dipotong dari vendor', 'Status PPh 23', 'Tgl setor PPh 23', 'NTPN PPh 23', 'Tgl lapor PPh 23', 'BPE PPh 23', 'Kredit PPh 23 (dipotong RS)', 'Tenggat setor PPh 23', 'Tenggat PPN']]
+      .concat(ms.masa.map((r) => [r.masa, r.ppn_keluaran, r.ppn_masukan, r.ppn_kurang_bayar, r.ppn.status, r.ppn.tgl_setor, r.ppn.ntpn, r.ppn.tgl_lapor, r.ppn.no_bpe, r.pph23_vendor, r.pph23.status, r.pph23.tgl_setor, r.pph23.ntpn, r.pph23.tgl_lapor, r.pph23.no_bpe, r.kredit_pph23, r.tenggat.pph23_setor, r.tenggat.ppn_setor])),
+      [10, 14, 14, 16, 16, 12, 20, 12, 18, 16, 16, 12, 20, 12, 18, 16, 14, 12], 'Pajak Masa');
+    sh([['Masa', 'ID', 'Tanggal', 'Vendor', 'NPWP/NIK vendor', 'Uraian', 'DPP', 'PPN masukan', 'No. faktur vendor', 'Jenis PPh', 'PPh 23', 'Dibayar ke vendor', 'No. bukti potong', 'Status']]
+      .concat(vend.map((r) => [r.masa, r.id, r.tanggal, r.vendor, r.npwp_vendor, r.uraian, r.nominal, r.ppn_masukan, r.no_faktur_masukan, r.jenis_pph, r.pph23, r.dibayar_vendor, r.no_bupot, r.status])),
+      [10, 20, 12, 26, 20, 36, 14, 14, 22, 22, 12, 16, 20, 12], 'Vendor');
+    X.writeFile(wb, 'Pajak_Parkir_' + th + '.xlsx');
+  }
 })();

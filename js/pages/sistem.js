@@ -174,14 +174,15 @@
   // =====================================================================
   const GRUP = [
     ['Identitas & kontrak', ['NAMA_APLIKASI', 'NAMA_PENGELOLA', 'NAMA_RS', 'NOMOR_PKS', 'TGL_TTD_PKS', 'TAHAP_AKTIF', 'REKENING_RS']],
-    ['Bagi hasil & pajak', ['PERSEN_PENGELOLA', 'PERSEN_RS', 'DC_PER_TRX', 'PBJT_PERSEN', 'MDR_PERSEN_DEFAULT']],
+    ['Bagi hasil & pajak daerah', ['PERSEN_PENGELOLA', 'PERSEN_RS', 'DC_PER_TRX', 'PBJT_PERSEN', 'TGL_SETOR_PBJT', 'MDR_PERSEN_DEFAULT']],
+    ['Pajak pusat — PPN & PPh 23 atas jasa pengelolaan', ['PKP_PENGELOLA', 'PPN_TARIF', 'PPN_DPP_NILAI_LAIN', 'PPH23_PERSEN', 'PPH23_DIPOTONG_RS', 'NPWP_PENGELOLA', 'NPWP_RS']],
     ['Ganti rugi klaim', ['GR_PERSEN', 'GR_MAKS_MOTOR', 'GR_MAKS_MOBIL']],
     ['Tenggat & denda', ['TGL_LAPORAN', 'TGL_BA', 'HK_BA_SETELAH_LAPORAN', 'HK_SETOR', 'DENDA_TELAT']],
     ['Kontrol & zonasi', ['BATAS_SETUJU_PENGELUARAN', 'TOLERANSI_SELISIH_IMPOR', 'BIAYA_TETAP_BULANAN', 'ZONASI_JAM_MULAI', 'ZONASI_JAM_SELESAI', 'DARURAT_MAKS', 'SESI_JAM']],
     ['Notifikasi email & WhatsApp', ['EMAIL_PIMPINAN', 'EMAIL_ADMIN', 'EMAIL_PENGHUBUNG_RS', 'NOTIF_WA_AKTIF', 'WA_PIMPINAN', 'WA_ADMIN', 'WA_PENGHUBUNG_RS']],
     ['Pencocokan bank', ['BANK_POLA_QRIS', 'BANK_POLA_SETOR']]
   ];
-  const LABEL = { TAHAP_AKTIF: ['select', ['PRAOPERASI', 'OPERASI_SEMENTARA', 'OPERASI_PENUH', 'BERAKHIR']], TGL_TTD_PKS: ['date'], NOTIF_WA_AKTIF: ['select', ['TRUE', 'FALSE']], ZONASI_JAM_MULAI: ['time'], ZONASI_JAM_SELESAI: ['time'] };
+  const LABEL = { TAHAP_AKTIF: ['select', ['PRAOPERASI', 'OPERASI_SEMENTARA', 'OPERASI_PENUH', 'BERAKHIR']], TGL_TTD_PKS: ['date'], NOTIF_WA_AKTIF: ['select', ['TRUE', 'FALSE']], PKP_PENGELOLA: ['select', ['YA', 'TIDAK']], PPH23_DIPOTONG_RS: ['select', ['YA', 'TIDAK']], ZONASI_JAM_MULAI: ['time'], ZONASI_JAM_SELESAI: ['time'] };
   SP.Pages.pengaturan = {
     sub: 'Parameter bisnis, master data & logo',
     render(el, p) {
@@ -191,7 +192,7 @@
       $$('[data-tab]', el).forEach((b) => b.onclick = () => Router.go('pengaturan', { tab: b.dataset.tab }));
       const tb = $('[data-tb]', el);
       if (tab === 'logo') return logo(tb, boleh);
-      if (tab !== 'parameter') { tb.innerHTML = UI.panel({ t: tabs.find((t) => t.id === tab).t, i: 'fa-table', p0: true, body: '<div data-t></div>', foot: tab === 'libur' ? '<span>Lengkapi libur nasional & cuti bersama (SKB) tiap tahun — dipakai menghitung Hari Kerja tenggat.</span>' : tab === 'tarif' ? '<span>Tarif bertanda CONTOH wajib disesuaikan dengan Lampiran Tarif. Komponen "kena PBJT" menentukan perhitungan pajak (BR-07).</span>' : tab === 'rekening' ? '<span>Fungsi <b>Operasional</b>: mutasinya dicocokkan dengan setoran tunai & settlement QRIS. <b>Dana Cadangan</b>: saldonya dibandingkan dengan Buku Dana Cadangan. Rekening yang sudah dipakai tidak bisa dihapus — nonaktifkan saja.</span>' : tab === 'jenisPendapatan' ? '<span>Kode tetap dipakai di data lama; nama boleh diganti kapan saja. Centang "Wajib No. Persetujuan RS" untuk iklan, sewa area, dan sejenisnya (Pasal 18 ayat 1).</span>' : '' }); UI.entity($('[data-t]', tb), tab, { size: 20, defaults: { aktif: true }, onSaved: () => SP.App.boot(true) }); return; }
+      if (tab !== 'parameter') { tb.innerHTML = UI.panel({ t: tabs.find((t) => t.id === tab).t, i: 'fa-table', p0: true, body: '<div data-t></div>', foot: tab === 'libur' ? '<span>Lengkapi libur nasional & cuti bersama (SKB) tiap tahun — dipakai menghitung Hari Kerja tenggat.</span>' : tab === 'tarif' ? '<span>Tarif bertanda CONTOH wajib disesuaikan dengan Lampiran Tarif. Komponen "kena PBJT" menentukan perhitungan pajak (BR-07).</span>' : tab === 'rekening' ? '<span>Fungsi <b>Penampungan</b>: satu-satunya rekening penerima setoran tunai, settlement QRIS & pendapatan lain — sumber Alokasi Dana per pasal. <b>Operasional</b>: menerima bagian Pengelola & membayar biaya. <b>Dana Cadangan</b>: saldonya dibandingkan dengan Buku Dana Cadangan. <b>Rumah Sakit</b> & <b>Pajak Daerah</b>: tujuan transfer alokasi. Rekening yang sudah dipakai tidak bisa dihapus — nonaktifkan saja.</span>' : tab === 'jenisPendapatan' ? '<span>Kode tetap dipakai di data lama; nama boleh diganti kapan saja. Centang "Wajib No. Persetujuan RS" untuk iklan, sewa area, dan sejenisnya (Pasal 18 ayat 1).</span>' : '' }); UI.entity($('[data-t]', tb), tab, { size: 20, defaults: { aktif: true }, onSaved: () => SP.App.boot(true) }); return; }
       const s = S.boot.set;
       tb.innerHTML = (S.boot.lengkap && S.boot.lengkap.length ? UI.callout('fa-circle-exclamation', 'Belum diisi: <b>' + S.boot.lengkap.map(esc).join(', ') + '</b>', 'oranye') : '') +
         GRUP.map((g) => UI.panel({ t: g[0], i: 'fa-gear', body: `<div class="row g-2">${g[1].filter((k) => s[k] !== undefined).map((k) => { const tp = LABEL[k] || ['text']; return `<div class="col-md-6 col-xl-4"><label class="form-label fs-12">${esc(k)}</label>${tp[0] === 'select' ? `<select class="form-select form-select-sm" data-set="${k}" ${boleh ? '' : 'disabled'}>${tp[1].map((o) => `<option ${String(s[k]) === o ? 'selected' : ''}>${o}</option>`).join('')}</select>` : `<input type="${tp[0]}" class="form-control form-control-sm" data-set="${k}" value="${esc(s[k])}" ${boleh ? '' : 'disabled'}>`}</div>`; }).join('')}</div>` })).join('') +
