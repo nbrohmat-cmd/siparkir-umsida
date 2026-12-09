@@ -200,6 +200,120 @@
     pt['!cols'] = [{ wch: 22 }, { wch: 120 }]; X.utils.book_append_sheet(wb, pt, 'Petunjuk');
     return wb;
   };
+  // =====================================================================
+  //  KALKULATOR SDM — lembur (PP 35/2021), BPJS, THR, PPh 21 gross-up (PP 58/2023 & PMK 168/2023)
+  //  Murni perhitungan, tanpa UI — dipakai juga oleh uji Node.
+  // =====================================================================
+  RabExcel.SDM = (function () {
+    // Tarif efektif bulanan (Lampiran PP 58/2023): [batas atas penghasilan bruto sebulan, tarif %]
+    const TER = {
+      A: [[5400000, 0], [5650000, 0.25], [5950000, 0.5], [6300000, 0.75], [6750000, 1], [7500000, 1.25], [8550000, 1.5], [9650000, 1.75], [10050000, 2], [10350000, 2.25], [10700000, 2.5], [11050000, 3], [11600000, 3.5], [12500000, 4], [13750000, 5], [15100000, 6], [16950000, 7], [19750000, 8], [24150000, 9], [26450000, 10], [28000000, 11], [30050000, 12], [32400000, 13], [35400000, 14], [39100000, 15], [43850000, 16], [47800000, 17], [51400000, 18], [56300000, 19], [62200000, 20], [68600000, 21], [77500000, 22], [89000000, 23], [103000000, 24], [125000000, 25], [157000000, 26], [206000000, 27], [337000000, 28], [454000000, 29], [550000000, 30], [695000000, 31], [910000000, 32], [1400000000, 33], [Infinity, 34]],
+      B: [[6200000, 0], [6500000, 0.25], [6850000, 0.5], [7300000, 0.75], [9200000, 1], [10750000, 1.5], [11250000, 2], [11600000, 2.5], [12600000, 3], [13600000, 4], [14950000, 5], [16400000, 6], [18450000, 7], [21850000, 8], [26000000, 9], [27700000, 10], [29350000, 11], [31450000, 12], [33950000, 13], [37100000, 14], [41100000, 15], [45800000, 16], [49500000, 17], [53800000, 18], [58500000, 19], [64000000, 20], [71000000, 21], [80000000, 22], [93000000, 23], [109000000, 24], [129000000, 25], [163000000, 26], [211000000, 27], [374000000, 28], [459000000, 29], [555000000, 30], [704000000, 31], [957000000, 32], [1405000000, 33], [Infinity, 34]],
+      C: [[6600000, 0], [6950000, 0.25], [7350000, 0.5], [7800000, 0.75], [8850000, 1], [9800000, 1.25], [10950000, 1.5], [11200000, 1.75], [12050000, 2], [12950000, 3], [14150000, 4], [15550000, 5], [17050000, 6], [19500000, 7], [22700000, 8], [26600000, 9], [28100000, 10], [30100000, 11], [32600000, 12], [35400000, 13], [38900000, 14], [43000000, 15], [47400000, 16], [51200000, 17], [55800000, 18], [60400000, 19], [66700000, 20], [74500000, 21], [83200000, 22], [95600000, 23], [110000000, 24], [134000000, 25], [169000000, 26], [221000000, 27], [390000000, 28], [463000000, 29], [561000000, 30], [709000000, 31], [965000000, 32], [1419000000, 33], [Infinity, 34]]
+    };
+    const PTKP = { 'TK/0': 54000000, 'TK/1': 58500000, 'TK/2': 63000000, 'TK/3': 67500000, 'K/0': 58500000, 'K/1': 63000000, 'K/2': 67500000, 'K/3': 72000000 };
+    const KAT = { 'TK/0': 'A', 'TK/1': 'A', 'K/0': 'A', 'TK/2': 'B', 'TK/3': 'B', 'K/1': 'B', 'K/2': 'B', 'K/3': 'C' };
+    const P17 = [[60000000, 5], [250000000, 15], [500000000, 25], [5000000000, 30], [Infinity, 35]]; // UU HPP
+    const kategori = (st) => KAT[st] || 'A';
+    function terPct(bruto, st) { const t = TER[kategori(st)]; for (let k = 0; k < t.length; k++) if (bruto <= t[k][0]) return t[k][1]; return 34; }
+    const potong = (bruto, pct) => Math.floor(Math.round(bruto * pct * 100) / 10000);
+    /** Tunjangan PPh T sehingga T = TER(bruto + T) × (bruto + T) — barisan naik monoton, pasti berhenti */
+    function grossTER(b, st) { let T = 0; for (let k = 0; k < 100; k++) { const t2 = potong(b + T, terPct(b + T, st)); if (t2 <= T) return T; T = t2; } return T; }
+    function pasal17(pkp) { let sisa = pkp, bawah = 0, pajak = 0; for (let k = 0; k < P17.length && sisa > 0; k++) { const lap = Math.min(sisa, P17[k][0] - bawah); pajak += lap * P17[k][1] / 100; sisa -= lap; bawah = P17[k][0]; } return Math.floor(pajak); }
+    /** Simulasi 12 bulan: Januari–November TER gross-up, Desember tarif Pasal 17 setahun (gross-up) */
+    function setahun(bruto12, st, iuranSetahun) {
+      const t = []; let sumT = 0, sumB = 0;
+      for (let m = 0; m < 11; m++) { const T = grossTER(bruto12[m], st); t.push(T); sumT += T; sumB += bruto12[m]; }
+      sumB += bruto12[11];
+      const hitung = (T12) => {
+        const bruto = sumB + sumT + T12, bj = Math.min(Math.floor(bruto * 5 / 100), 6000000), neto = bruto - bj - iuranSetahun;
+        const pkp = Math.max(0, Math.floor((neto - PTKP[st]) / 1000) * 1000), pph = pasal17(pkp);
+        return { bruto: bruto, biaya_jabatan: bj, iuran: iuranSetahun, neto: neto, ptkp: PTKP[st], pkp: pkp, pph: pph, des: pph - sumT };
+      };
+      let T12 = 0;
+      for (let k = 0; k < 100; k++) { const t2 = Math.max(0, hitung(T12).des); if (t2 <= T12) break; T12 = t2; }
+      const h = hitung(T12); t.push(T12);
+      return { bulanan: t, total: sumT + T12, rinci: h, lebih_potong: Math.max(0, -h.des) };
+    }
+    /** Pengali upah lembur di hari kerja untuk 'ex' jam (jam pertama 1,5×, berikutnya 2×) */
+    function kaliHK(ex) { let k = 0; for (let h = 1; h <= Math.ceil(ex); h++) k += Math.min(1, ex - (h - 1)) * (h === 1 ? 1.5 : 2); return k; }
+    /** Pengali upah lembur untuk 'jam' jam kerja di hari istirahat mingguan / libur resmi */
+    function kaliLibur(jam, sistem) { const n = sistem === '6' ? 7 : 8; let k = 0; for (let h = 1; h <= Math.ceil(jam); h++) k += Math.min(1, jam - (h - 1)) * (h <= n ? 2 : h === n + 1 ? 3 : 4); return k; }
+    const DEF = {
+      petugas: 2, pos: 1, jamLayanan: 24, hariOperasi: 7, jamShift: 12, sistem: '5', liburNasional: 17,
+      gaji: 3000000, tunjTetap: 0, koordN: 1, koordTunj: 300000, makanShift: 0, umk: 5554949,
+      ptkp: 'TK/0', thrKali: 1, bulanThr: 3, kesMinUmk: true, kesMaks: 12000000,
+      jkk: 0.54, jkm: 0.3, jhtP: 3.7, jhtK: 2, jpP: 2, jpK: 1, kesP: 4, kesK: 1
+    };
+    const MPW = 52 / 12;
+    function hitung(input) {
+      const i = Object.assign({}, DEF, input || {});
+      ['petugas', 'pos', 'jamLayanan', 'hariOperasi', 'jamShift', 'liburNasional', 'gaji', 'tunjTetap', 'koordN', 'koordTunj', 'makanShift', 'umk', 'thrKali', 'bulanThr', 'kesMaks', 'jkk', 'jkm', 'jhtP', 'jhtK', 'jpP', 'jpK', 'kesP', 'kesK']
+        .forEach((k) => { i[k] = Math.max(0, Number(i[k]) || 0); });
+      i.petugas = Math.max(1, Math.floor(i.petugas)); i.pos = Math.max(1, Math.floor(i.pos)); i.jamShift = Math.min(24, Math.max(1, i.jamShift));
+      i.jamLayanan = Math.min(24, Math.max(1, i.jamLayanan)); i.hariOperasi = Math.min(7, Math.max(1, i.hariOperasi)); i.sistem = i.sistem === '6' ? '6' : '5';
+      i.bulanThr = Math.min(12, Math.max(1, Math.floor(i.bulanThr) || 3)); if (!PTKP[i.ptkp]) i.ptkp = 'TK/0';
+      const n = i.petugas, nK = Math.min(n, Math.floor(i.koordN));
+      const shiftHari = Math.ceil(i.jamLayanan / i.jamShift) * i.pos, perluMinggu = shiftHari * i.hariOperasi, s = perluMinggu / n;
+      const hk = i.sistem === '6' ? 6 : 5, jamNormal = i.sistem === '6' ? 7 : 8;
+      const sHK = Math.min(s, hk), sIst = Math.max(0, s - hk), ex = Math.max(0, i.jamShift - jamNormal);
+      const exMinggu = Math.max(0, sHK * Math.min(i.jamShift, jamNormal) - 40);
+      const lemburHKMinggu = sHK * ex + exMinggu, lemburIstMinggu = sIst * i.jamShift;
+      const shiftLiburBln = shiftHari * i.liburNasional / 12 / n;
+      const kaliBln = (sHK * kaliHK(ex) + exMinggu * 2 + sIst * kaliLibur(i.jamShift, i.sistem)) * MPW + shiftLiburBln * kaliLibur(i.jamShift, i.sistem);
+      const shiftBln = s * MPW;
+      const orang = (tunjTetap) => {
+        const upahTetap = i.gaji + tunjTetap, makan = Math.round(shiftBln * i.makanShift);
+        const dasarLembur = makan > 0 && upahTetap < 0.75 * (upahTetap + makan) ? 0.75 * (upahTetap + makan) : upahTetap;
+        const sejam = dasarLembur / 173, lembur = Math.round(kaliBln * sejam);
+        const pc = (x) => x / 100, kesDasar = Math.min(i.kesMaks || Infinity, i.kesMinUmk ? Math.max(upahTetap, i.umk) : upahTetap);
+        const co = { jkk: Math.round(upahTetap * pc(i.jkk)), jkm: Math.round(upahTetap * pc(i.jkm)), jht: Math.round(upahTetap * pc(i.jhtP)), jp: Math.round(upahTetap * pc(i.jpP)), kes: Math.round(kesDasar * pc(i.kesP)) };
+        const pg = { jht: Math.round(upahTetap * pc(i.jhtK)), jp: Math.round(upahTetap * pc(i.jpK)), kes: Math.round(kesDasar * pc(i.kesK)) };
+        const thr = Math.round(i.thrKali * upahTetap);
+        // Penghasilan bruto PPh 21: gaji, tunjangan, lembur, premi JKK/JKM/BPJS Kes yang dibayar pemberi kerja (JHT & JP perusahaan tidak termasuk)
+        const brutoBln = upahTetap + makan + lembur + co.jkk + co.jkm + co.kes;
+        const bruto12 = []; for (let m = 1; m <= 12; m++) bruto12.push(brutoBln + (m === i.bulanThr ? thr : 0));
+        const pph = setahun(bruto12, i.ptkp, (pg.jht + pg.jp) * 12);
+        const bpjsCo = co.jkk + co.jkm + co.jht + co.jp + co.kes;
+        const biaya = upahTetap + makan + lembur + bpjsCo + thr / 12 + pph.total / 12;
+        return { upahTetap: upahTetap, makan: makan, dasarLembur: dasarLembur, sejam: sejam, lembur: lembur, co: co, pg: pg, bpjsCo: bpjsCo, thr: thr, brutoBln: brutoBln, bruto12: bruto12,
+          pph: pph, pphBlnBiasa: grossTER(brutoBln, i.ptkp), terBlnBiasa: terPct(brutoBln + grossTER(brutoBln, i.ptkp), i.ptkp), biaya: Math.round(biaya),
+          diterima: upahTetap + makan + lembur - pg.jht - pg.jp - pg.kes };
+      };
+      const ptg = orang(i.tunjTetap), kd = nK > 0 ? orang(i.tunjTetap + i.koordTunj) : null;
+      const jml = (f) => (n - nK) * f(ptg) + (kd ? nK * f(kd) : 0);
+      const tim = { orang: n, koord: nK, gaji: n * (i.gaji + i.tunjTetap), tunjKoord: nK * i.koordTunj, makan: jml((o) => o.makan), lembur: jml((o) => o.lembur),
+        bpjs: jml((o) => o.bpjsCo), bpjsKes: jml((o) => o.co.kes), bpjsTK: jml((o) => o.co.jkk + o.co.jkm + o.co.jht + o.co.jp), thrBln: Math.round(jml((o) => o.thr) / 12),
+        pphTahun: jml((o) => o.pph.total), biaya: Math.round(jml((o) => o.biaya)) };
+      tim.pphBln = Math.round(tim.pphTahun / 12);
+      const jamMinggu = s * i.jamShift, lemburJamBln = (lemburHKMinggu + lemburIstMinggu) * MPW + shiftLiburBln * i.jamShift;
+      const pr = [];
+      if (s > 7) pr.push({ k: 'KURANG', t: 'Petugas tidak cukup: ' + n + ' orang harus menutup ' + perluMinggu + ' shift per minggu (lebih dari 1 shift per orang per hari). Minimal ' + Math.ceil(perluMinggu / 7) + ' orang.' });
+      if (s > 6 && s <= 7) pr.push({ k: 'TANPA_LIBUR', t: 'Setiap petugas bekerja ' + nf1(s) + ' shift per minggu, tidak ada hari istirahat mingguan (wajib 1 hari per minggu, UU Ketenagakerjaan Pasal 79). Tambah petugas.' });
+      if (ex > 4) pr.push({ k: 'HARIAN', t: 'Shift ' + i.jamShift + ' jam berarti lembur ' + ex + ' jam per hari kerja; batas PP 35/2021 paling lama 4 jam sehari.' });
+      if (lemburHKMinggu > 18) pr.push({ k: 'MINGGUAN', t: 'Lembur di hari kerja ' + nf1(lemburHKMinggu) + ' jam per minggu per orang; batas PP 35/2021 paling lama 18 jam seminggu.' });
+      if (sIst > 0) pr.push({ k: 'ISTIRAHAT', t: 'Setiap petugas bekerja ' + nf1(sIst) + ' shift per minggu di hari istirahat mingguannya, dibayar tarif lembur hari libur (2×–4×).', info: true });
+      if (i.gaji + i.tunjTetap < i.umk) pr.push({ k: 'UMK', t: 'Gaji pokok + tunjangan tetap ' + rp0(i.gaji + i.tunjTetap) + ' di bawah UMK ' + rp0(i.umk) + '. Upah lembur tidak dihitung sebagai pemenuhan UMK; pengecualian hanya untuk usaha mikro & kecil berdasarkan kesepakatan tertulis (PP 36/2021 Pasal 36).' });
+      return { input: i, shiftHari: shiftHari, perluMinggu: perluMinggu, shiftPerOrang: s, sHK: sHK, sIst: sIst, lemburPerShift: ex, lemburHKMinggu: lemburHKMinggu, lemburIstMinggu: lemburIstMinggu,
+        shiftLiburBln: shiftLiburBln, jamMinggu: jamMinggu, lemburJamBln: lemburJamBln, kaliBln: kaliBln, shiftBln: shiftBln, ptg: ptg, kd: kd, tim: tim, peringatan: pr,
+        patuh: !pr.some((x) => !x.info && x.k !== 'UMK'), kategori: kategori(i.ptkp) };
+    }
+    function nf1(x) { return (Math.round(x * 10) / 10).toString().replace('.', ','); }
+    function rp0(x) { return 'Rp' + Math.round(x).toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.'); }
+    /** Bandingkan beberapa pola: shift 8 & 12 jam, jumlah petugas dari minimum sampai +3 */
+    function banding(input) {
+      const out = [];
+      [8, 12].forEach((js) => {
+        const b = hitung(Object.assign({}, input, { jamShift: js })), min = Math.max(1, Math.ceil(b.perluMinggu / 7));
+        for (let n = min; n <= min + 3; n++) {
+          const h = hitung(Object.assign({}, input, { jamShift: js, petugas: n }));
+          out.push({ jamShift: js, petugas: n, jamMinggu: h.jamMinggu, lemburMinggu: h.lemburHKMinggu + h.lemburIstMinggu, biaya: h.tim.biaya, pphTahun: h.tim.pphTahun, patuh: h.patuh, masalah: h.peringatan.filter((x) => !x.info && x.k !== 'UMK').length });
+        }
+      });
+      return out.sort((a, b) => a.biaya - b.biaya);
+    }
+    return { TER: TER, PTKP: PTKP, terPct: terPct, grossTER: grossTER, pasal17: pasal17, setahun: setahun, kaliHK: kaliHK, kaliLibur: kaliLibur, hitung: hitung, banding: banding, DEF: DEF, kategori: kategori };
+  })();
   if (typeof module === 'object' && module.exports) { module.exports = RabExcel; return; }
   root.RabExcel = RabExcel;
 
@@ -226,7 +340,7 @@
     render(el, p, ctx) {
       const tab = p.tab || 'rincian';
       el.innerHTML = '<div data-head></div>' + UI.tabs([{ id: 'rincian', t: 'Rincian Pos', i: 'fa-list-ol' }, { id: 'realisasi', t: 'Anggaran vs Realisasi', i: 'fa-bullseye' },
-        { id: 'bep', t: 'Titik Impas', i: 'fa-scale-balanced' }, { id: 'modal', t: 'Modal Kerja', i: 'fa-coins' }, { id: 'versi', t: 'Versi & Impor', i: 'fa-code-branch' }], tab) + `<div data-tb>${UI.skBox(2)}</div>`;
+        { id: 'bep', t: 'Titik Impas', i: 'fa-scale-balanced' }, { id: 'modal', t: 'Modal Kerja', i: 'fa-coins' }, { id: 'sdm', t: 'Kalkulator SDM & PPh 21', i: 'fa-user-clock' }, { id: 'versi', t: 'Versi & Impor', i: 'fa-code-branch' }], tab) + `<div data-tb>${UI.skBox(2)}</div>`;
       $$('[data-tab]', el).forEach((b) => b.onclick = () => Router.go('anggaran', Object.assign(p.id ? { id: p.id } : {}, { tab: b.dataset.tab })));
       const tb = $('[data-tb]', el), head = $('[data-head]', el);
       API.swr('rab.list', {}, (L) => {
@@ -237,6 +351,7 @@
         if (sv) sv.onchange = () => Router.go('anggaran', { id: sv.value, tab: tab === 'realisasi' || tab === 'versi' ? 'rincian' : tab });
         if (tab === 'versi') return tabVersi(tb, L);
         if (tab === 'realisasi') return tabRealisasi(tb, ctx);
+        if (tab === 'sdm') return tabSDM(tb, id, L, ctx);
         if (!L.rows.length) { tb.innerHTML = kosong(); tb.onclick = klikUmum; return; }
         if (tab === 'bep') return tabBep(tb, id, ctx);
         tabRincian(tb, id, ctx, tab === 'modal');
@@ -259,6 +374,165 @@
     if (e.target.closest('[data-imp]')) imporDialog();
     else if (e.target.closest('[data-baru]')) formHeader(null);
     else if (e.target.closest('[data-tplrab]')) unduhTemplat(e.target.closest('[data-tplrab]'));
+  }
+
+  // ---------------- Kalkulator SDM, lembur & PPh 21 (gross-up) ----------------
+  const SDM = RabExcel.SDM, LS_SDM = 'sp_kalksdm';
+  const BLN_PJG = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+  const F_SDM = [
+    { g: 'Pola layanan', f: [['jamLayanan', 'Jam layanan berpetugas per hari', 'n'], ['pos', 'Pos jaga berpetugas bersamaan', 'n'], ['hariOperasi', 'Hari operasi per minggu', 'n'],
+      ['jamShift', 'Jam kerja per shift', 'n'], ['sistem', 'Sistem waktu kerja', 's', [['5', '5 hari × 8 jam (40 jam/minggu)'], ['6', '6 hari × 7 jam (40 jam/minggu)']]],
+      ['petugas', 'Jumlah petugas (termasuk koordinator)', 'n'], ['liburNasional', 'Hari libur nasional per tahun', 'n']] },
+    { g: 'Upah', f: [['gaji', 'Gaji pokok per orang', 'rp'], ['tunjTetap', 'Tunjangan tetap per orang', 'rp'], ['koordN', 'Jumlah koordinator lapangan', 'n'], ['koordTunj', 'Tunjangan koordinator per bulan', 'rp'],
+      ['makanShift', 'Uang makan/transport per shift (tidak tetap)', 'rp'], ['umk', 'UMK Sidoarjo', 'rp']] },
+    { g: 'PPh 21, THR & BPJS', f: [['ptkp', 'Status PTKP petugas', 's', Object.keys(SDM.PTKP).map((k) => [k, k + ' — TER ' + SDM.kategori(k)])],
+      ['bulanThr', 'THR dibayar bulan', 's', BLN_PJG.map((b, i) => [String(i + 1), b])], ['thrKali', 'THR (kali upah sebulan)', 'n'], ['kesMinUmk', 'Dasar BPJS Kesehatan minimal UMK', 'c']] },
+    { g: 'Tarif BPJS (%)', tutup: true, f: [['jkk', 'JKK perusahaan', 'p'], ['jkm', 'JKM perusahaan', 'p'], ['jhtP', 'JHT perusahaan', 'p'], ['jhtK', 'JHT pegawai', 'p'], ['jpP', 'JP perusahaan', 'p'],
+      ['jpK', 'JP pegawai', 'p'], ['kesP', 'Kesehatan perusahaan', 'p'], ['kesK', 'Kesehatan pegawai', 'p'], ['kesMaks', 'Batas dasar BPJS Kesehatan (Rp)', 'rp']] }
+  ];
+  const n1 = (x) => angka(x, 1);
+  function tabSDM(tb, id, L, ctx) {
+    let v = Object.assign({}, SDM.DEF, LS.get(LS_SDM, {})), d = null, h = null;
+    if (!document.getElementById('css-sdm')) document.head.insertAdjacentHTML('beforeend', '<style id="css-sdm">.tbl .row-hijau td{background:#e8f5ec}.tbl .row-abu td{background:#f4f6f8}</style>');
+    const r = L.rows.find((x) => x.id_rab === id);
+    const fld = (k, l, t, ops) => {
+      const val = v[k];
+      if (t === 's') return `<label class="form-label fs-12 mb-0">${esc(l)}</label><select class="form-select form-select-sm mb-2" data-k="${k}">${ops.map((o) => `<option value="${esc(o[0])}" ${String(val) === String(o[0]) ? 'selected' : ''}>${esc(o[1])}</option>`).join('')}</select>`;
+      if (t === 'c') return `<div class="form-check mb-2"><input class="form-check-input" type="checkbox" id="sdm-${k}" data-k="${k}" ${val ? 'checked' : ''}><label class="form-check-label fs-13" for="sdm-${k}">${esc(l)}</label></div>`;
+      return `<label class="form-label fs-12 mb-0" for="sdm-${k}">${esc(l)}</label><input class="form-control form-control-sm mb-2" id="sdm-${k}" type="number" min="0" step="${t === 'rp' ? 1000 : t === 'p' ? 0.01 : 1}" data-k="${k}" value="${esc(val)}">`;
+    };
+    tb.innerHTML = `<div class="row g-3"><div class="col-xl-4"><div class="panel"><div class="panel-h"><i class="fa-solid fa-sliders"></i> Asumsi</div><div class="panel-b" data-form>
+      ${F_SDM.map((g) => g.tutup ? `<details><summary class="fw-600 fs-13 mb-2">${esc(g.g)}</summary>${g.f.map((x) => fld(...x)).join('')}</details>` : `<div class="fw-600 fs-13 text-hijau mt-1 mb-1">${esc(g.g)}</div>${g.f.map((x) => fld(...x)).join('')}`).join('')}
+      <div class="d-flex gap-2 flex-wrap mt-2"><button class="btn btn-sm btn-garis" data-ambil ${r ? '' : 'disabled'}><i class="fa-solid fa-download"></i> Ambil dari anggaran</button><button class="btn btn-sm btn-garis" data-reset><i class="fa-solid fa-rotate-left"></i> Atur ulang</button></div>
+      </div></div></div><div class="col-xl-8" data-hasil></div></div>`;
+    const form = $('[data-form]', tb), hasil = $('[data-hasil]', tb);
+    const baca = () => $$('[data-k]', form).forEach((e) => { const k = e.dataset.k; v[k] = e.type === 'checkbox' ? e.checked : (e.tagName === 'SELECT' && !/^\d+$/.test(e.value) ? e.value : (e.tagName === 'SELECT' && k === 'sistem' ? e.value : Number(e.value))); });
+    const isi = () => $$('[data-k]', form).forEach((e) => { const k = e.dataset.k; if (e.type === 'checkbox') e.checked = !!v[k]; else e.value = v[k]; });
+    let kunci = '';
+    const ulang = (paksa) => {
+      const k = JSON.stringify(v) + '|' + (d && d.rab ? d.rab.id_rab + d.rab.status : '');
+      if (!paksa && k === kunci) return; // 'change' setelah 'input' yang sama tidak menggambar ulang (klik tombol tidak hilang)
+      h = SDM.hitung(v); v = Object.assign({}, h.input); LS.set(LS_SDM, v); hasil.innerHTML = htmlSDM(h, d, r); kunci = JSON.stringify(v) + '|' + (d && d.rab ? d.rab.id_rab + d.rab.status : '');
+    };
+    form.addEventListener('input', () => { baca(); ulang(); });
+    form.addEventListener('change', () => { baca(); ulang(); });
+    tb.onclick = async (e) => {
+      const t = e.target.closest('button'); if (!t) return;
+      if (t.matches('[data-reset]')) { v = Object.assign({}, SDM.DEF); isi(); ulang(true); }
+      if (t.matches('[data-ambil]') && d) {
+        const P = d.pos || [], a1 = P.find((x) => x.kode === 'A1'), a2 = P.find((x) => x.kode === 'A2');
+        if (a1) { v.petugas = Math.max(1, Math.round(Number(a1.volume) || v.petugas)); v.gaji = Math.round(Number(a1.harga_satuan) || v.gaji); v.tunjTetap = 0; }
+        if (a2) { v.koordN = Math.round(Number(a2.volume) || 0); v.koordTunj = Math.round(Number(a2.harga_satuan) || 0); }
+        isi(); ulang(); UI.toast('Jumlah petugas, gaji & tunjangan koordinator diambil dari ' + d.rab.nama, 'ok');
+      }
+      if (t.matches('[data-pakai]')) { const [n, js] = t.dataset.pakai.split('|').map(Number); v.petugas = n; v.jamShift = js; isi(); ulang(); hasil.scrollIntoView({ behavior: 'smooth' }); }
+      if (t.matches('[data-xls]')) await UI.run(t, () => unduhSDM(h));
+      if (t.matches('[data-terap]') && d) terapkanSDM(h, d, () => { SP.Cache.drop('rab.'); Router.go('anggaran', { id: d.rab.id_rab, tab: 'rincian' }); });
+    };
+    ulang();
+    if (r) API.swr('rab.get', { id: r.id_rab }, (x) => { if (!ctx.live()) return; d = x; ulang(true); }, { onError: () => {} });
+  }
+  function htmlSDM(h, d, r) {
+    const i = h.input, p = h.ptg, k = h.kd, tim = h.tim;
+    const bisa = d && d.rab && d.bisa_ubah && bisaTulis();
+    const aksi = `<div class="d-flex gap-2 flex-wrap mb-2"><button class="btn btn-sm btn-garis" data-xls><i class="fa-solid fa-file-excel"></i> Unduh Excel</button>
+      ${bisa ? `<button class="btn btn-sm btn-hijau" data-terap><i class="fa-solid fa-arrow-right-to-bracket"></i> Terapkan ke anggaran “${esc(d.rab.nama)}”</button>` : r ? `<span class="fs-12 muted align-self-center">Untuk menerapkan ke anggaran, pilih versi berstatus Draft (Admin Keuangan) atau Aktif (Pimpinan).</span>` : ''}</div>`;
+    const kpi = `<div class="row g-3 mb-1"><div class="col-sm-6">${UI.kpi({ v: fmt.rp(tim.biaya), l: 'Biaya SDM Tim / Bulan', sub: tim.orang + ' petugas' + (tim.koord ? ' (' + tim.koord + ' koordinator)' : ''), c: 'biru', i: 'fa-people-group' })}</div>
+      <div class="col-sm-6">${UI.kpi({ v: fmt.rp(p.lembur), l: 'Lembur per Petugas / Bulan', sub: n1(h.lemburJamBln) + ' jam lembur', c: 'oranye', i: 'fa-user-clock' })}</div>
+      <div class="col-sm-6">${UI.kpi({ v: fmt.rp(tim.pphTahun), l: 'PPh 21 Ditanggung / Tahun', sub: 'Tunjangan pajak (gross-up) seluruh tim', c: 'aqua', i: 'fa-receipt' })}</div>
+      <div class="col-sm-6">${UI.kpi({ v: h.patuh ? 'Sesuai' : 'Melanggar', l: 'Jam Kerja (PP 35/2021)', sub: n1(h.jamMinggu) + ' jam kerja/orang/minggu', c: h.patuh ? 'hijau' : 'merah', i: h.patuh ? 'fa-circle-check' : 'fa-triangle-exclamation' })}</div></div>`;
+    const warn = h.peringatan.map((x) => UI.callout(x.info ? 'fa-circle-info' : 'fa-triangle-exclamation', esc(x.t), x.info ? 'biru' : x.k === 'UMK' ? 'oranye' : 'merah')).join('');
+    const baris = (l, a, b, cls) => `<tr class="${cls || ''}"><td>${l}</td><td class="num">${a}</td>${k ? `<td class="num">${b}</td>` : ''}</tr>`;
+    const per = (o) => o;
+    const rinci = `<table class="tbl"><thead><tr><th>Per orang per bulan</th><th class="num">Petugas</th>${k ? '<th class="num">Koordinator</th>' : ''}</tr></thead><tbody>
+      ${baris('Gaji pokok + tunjangan tetap', fmt.rp(p.upahTetap), k && fmt.rp(k.upahTetap))}
+      ${i.makanShift ? baris('Uang makan/transport (' + n1(h.shiftBln) + ' shift)', fmt.rp(p.makan), k && fmt.rp(k.makan)) : ''}
+      ${baris('Upah lembur <span class="fs-11 muted">(upah sejam ' + fmt.rp(Math.round(p.sejam)) + ')</span>', fmt.rp(p.lembur), k && fmt.rp(k.lembur))}
+      ${baris('BPJS Ketenagakerjaan perusahaan <span class="fs-11 muted">(JKK, JKM, JHT, JP)</span>', fmt.rp(p.co.jkk + p.co.jkm + p.co.jht + p.co.jp), k && fmt.rp(k.co.jkk + k.co.jkm + k.co.jht + k.co.jp))}
+      ${baris('BPJS Kesehatan perusahaan', fmt.rp(p.co.kes), k && fmt.rp(k.co.kes))}
+      ${baris('Cadangan THR (1/12)', fmt.rp(Math.round(p.thr / 12)), k && fmt.rp(Math.round(k.thr / 12)))}
+      ${baris('Tunjangan PPh 21 gross-up <span class="fs-11 muted">(rata-rata, setahun ÷ 12)</span>', fmt.rp(Math.round(p.pph.total / 12)), k && fmt.rp(Math.round(k.pph.total / 12)))}
+      ${baris('<b>Total biaya perusahaan</b>', '<b>' + fmt.rp(p.biaya) + '</b>', k && '<b>' + fmt.rp(k.biaya) + '</b>', 'row-abu')}
+      ${baris('Potongan iuran pegawai <span class="fs-11 muted">(JHT, JP, Kesehatan)</span>', '−' + fmt.rp(p.pg.jht + p.pg.jp + p.pg.kes), k && '−' + fmt.rp(k.pg.jht + k.pg.jp + k.pg.kes))}
+      ${baris('<b>Diterima petugas</b> <span class="fs-11 muted">(PPh ditanggung perusahaan, tidak memotong gaji)</span>', '<b>' + fmt.rp(p.diterima) + '</b>', k && '<b>' + fmt.rp(k.diterima) + '</b>')}
+      </tbody></table>`;
+    const pola = `<table class="tbl"><tbody>
+      <tr><td>Kebutuhan shift</td><td class="num">${h.shiftHari} shift/hari × ${i.hariOperasi} hari = <b>${h.perluMinggu}</b> shift/minggu</td></tr>
+      <tr><td>Shift per petugas</td><td class="num"><b>${n1(h.shiftPerOrang)}</b>/minggu (${n1(h.sHK)} di hari kerja, ${n1(h.sIst)} di hari istirahat)</td></tr>
+      <tr><td>Lembur di hari kerja</td><td class="num">${n1(h.lemburPerShift)} jam/shift · <b class="${h.lemburHKMinggu > 18 ? 'text-merah' : ''}">${n1(h.lemburHKMinggu)}</b> jam/minggu <span class="fs-11 muted">(batas 4/hari, 18/minggu)</span></td></tr>
+      <tr><td>Kerja di hari istirahat mingguan</td><td class="num">${n1(h.lemburIstMinggu)} jam/minggu</td></tr>
+      <tr><td>Shift di hari libur nasional</td><td class="num">${n1(h.shiftLiburBln)} shift/bulan</td></tr>
+      <tr><td>Total jam lembur</td><td class="num"><b>${n1(h.lemburJamBln)}</b> jam/bulan per petugas</td></tr></tbody></table>`;
+    const kat = h.kategori, s = p.pph.rinci;
+    const pph = `<table class="tbl"><thead><tr><th>Bulan</th><th class="num">Penghasilan bruto</th><th class="num">Tunjangan PPh = PPh dipotong</th><th>Dasar</th></tr></thead><tbody>
+      ${p.bruto12.map((b, m) => `<tr><td>${BLN_PJG[m]}${m + 1 === i.bulanThr ? ' <span class="fs-11 text-oranye">+THR</span>' : ''}</td><td class="num">${fmt.rp(b + p.pph.bulanan[m])}</td><td class="num">${fmt.rp(p.pph.bulanan[m])}</td><td class="fs-12">${m < 11 ? 'TER ' + kat + ' ' + angka(SDM.terPct(b + p.pph.bulanan[m], i.ptkp), 2) + '%' : 'Pasal 17 setahun'}</td></tr>`).join('')}
+      </tbody><tfoot><tr><td colspan="4" class="fs-12">Setahun: bruto ${fmt.rp(s.bruto)} − biaya jabatan ${fmt.rp(s.biaya_jabatan)} − iuran JHT/JP pegawai ${fmt.rp(s.iuran)} = neto ${fmt.rp(s.neto)}; PTKP ${esc(i.ptkp)} ${fmt.rp(s.ptkp)}; PKP ${fmt.rp(s.pkp)}; <b>PPh 21 setahun ${fmt.rp(s.pph)}</b>${p.pph.lebih_potong ? '; lebih potong ' + fmt.rp(p.pph.lebih_potong) + ' dikembalikan di Desember' : ''}.</td></tr></tfoot></table>`;
+    const bd = SDM.banding(i);
+    const banding = `<table class="tbl"><thead><tr><th>Pola</th><th class="num">Jam kerja/orang/minggu</th><th class="num">Lembur/orang/minggu</th><th class="num">PPh 21 tim/tahun</th><th class="num">Biaya tim/bulan</th><th>Status</th><th></th></tr></thead><tbody>
+      ${bd.map((x) => { const ini = x.petugas === i.petugas && x.jamShift === i.jamShift; return `<tr class="${ini ? 'row-hijau' : ''}"><td>${x.petugas} petugas × shift ${x.jamShift} jam${ini ? ' <b class="fs-11">(dipakai)</b>' : ''}</td><td class="num">${n1(x.jamMinggu)}</td><td class="num">${n1(x.lemburMinggu)}</td><td class="num">${fmt.rp(x.pphTahun)}</td><td class="num"><b>${fmt.rp(x.biaya)}</b></td><td>${x.patuh ? UI.badge('Sesuai', 'hijau') : UI.badge('Melanggar', 'merah')}</td><td>${ini ? '' : `<button class="btn btn-xs btn-garis" data-pakai="${x.petugas}|${x.jamShift}">Pakai</button>`}</td></tr>`; }).join('')}</tbody></table>`;
+    return aksi + kpi + warn +
+      `<div class="row g-3"><div class="col-lg-6">${UI.panel({ t: 'Pola kerja per petugas', i: 'fa-calendar-week', p0: true, body: pola })}</div><div class="col-lg-6">${UI.panel({ t: 'Biaya per orang per bulan', i: 'fa-money-bill-wave', p0: true, body: rinci })}</div></div>` +
+      UI.panel({ t: 'Bandingkan pola (termurah di atas)', i: 'fa-table-list', p0: true, body: '<div class="tbl-wrap">' + banding + '</div>', foot: '<span>Semua pola memakai gaji, tunjangan, BPJS & PPh yang sama. Hari istirahat mingguan wajib 1 hari; kerja di hari istirahat dibayar tarif lembur hari libur.</span>' }) +
+      UI.panel({ t: 'PPh 21 petugas setahun — metode gross-up (ditanggung perusahaan)', i: 'fa-receipt', p0: true, body: '<div class="tbl-wrap">' + pph + '</div>',
+        foot: '<span>Januari–November memakai tarif efektif bulanan (PP 58/2023) atas bruto termasuk tunjangan PPh; Desember dihitung ulang dengan tarif Pasal 17 setahun. Bruto memuat premi JKK, JKM & BPJS Kesehatan yang dibayar perusahaan. Ini perkiraan perencanaan; gaji aktual dihitung di modul penggajian.</span>' });
+  }
+  function posSDM(h, d) {
+    const P = d.pos || [], i = h.input, dipakai = [];
+    const cari = (k) => P.find((x) => x.kode === k) || {};
+    const cariUr = (re) => P.find((x) => x.kelompok === 'A' && re.test(x.uraian || ''));
+    const kodeBaru = () => { let n = 1; while (P.some((x) => x.kode === 'A' + n) || dipakai.indexOf('A' + n) > -1) n++; dipakai.push('A' + n); return 'A' + n; };
+    const a1 = i.gaji + i.tunjTetap, h2 = a1 / 173 * 2;
+    const L = [
+      { kode: 'A1', uraian: cari('A1').uraian || 'Gaji pokok petugas parkir', satuan: 'orang', volume: i.petugas, harga_satuan: a1, rumus_volume: '', rumus_harga: '', kode_kategori: 'GAJ', keterangan: 'Kalkulator SDM: gaji pokok' + (i.tunjTetap ? ' + tunjangan tetap' : '') },
+      { kode: 'A2', uraian: cari('A2').uraian || 'Tunjangan koordinator lapangan', satuan: 'orang', volume: h.tim.koord, harga_satuan: i.koordTunj, rumus_volume: '', rumus_harga: '', kode_kategori: 'GAJ', keterangan: 'Kalkulator SDM' },
+      { kode: 'A3', uraian: cari('A3').uraian || 'Upah lembur', satuan: 'jam', volume: Math.round(h.tim.lembur / h2 * 100) / 100, harga_satuan: 0, rumus_volume: '', rumus_harga: 'A1.harga / 173 * 2', kode_kategori: 'LMB',
+        keterangan: 'Kalkulator SDM: ' + n1(h.lemburJamBln) + ' jam lembur/orang/bulan (hari kerja 1,5×–2×, hari istirahat & libur 2×–4×), dinyatakan setara jam × 2 upah sejam' },
+      { kode: 'A4', uraian: cari('A4').uraian || 'BPJS Ketenagakerjaan porsi perusahaan', satuan: '% upah', volume: Math.round((i.jkk + i.jkm + i.jhtP + i.jpP) * 100) / 10000, harga_satuan: 0, rumus_volume: '', rumus_harga: 'A1.nilai + A2.nilai', kode_kategori: 'BPJ', keterangan: 'JKK ' + i.jkk + '% + JKM ' + i.jkm + '% + JHT ' + i.jhtP + '% + JP ' + i.jpP + '%' },
+      { kode: 'A5', uraian: cari('A5').uraian || 'BPJS Kesehatan porsi perusahaan', satuan: 'orang', volume: 0, harga_satuan: h.ptg.co.kes, rumus_volume: 'A1.vol', rumus_harga: '', kode_kategori: 'BPJ', keterangan: i.kesP + '% × ' + (i.kesMinUmk ? 'maks(upah, UMK)' : 'upah') },
+      { kode: 'A6', uraian: cari('A6').uraian || 'Cadangan THR (1/12 gaji)', satuan: 'bulan', volume: 1, harga_satuan: 0, rumus_volume: '', rumus_harga: i.thrKali === 1 ? '(A1.nilai + A2.nilai) / 12' : '(A1.nilai + A2.nilai) * ' + i.thrKali + ' / 12', kode_kategori: 'THR', keterangan: 'THR ' + i.thrKali + '× (gaji + tunjangan tetap & koordinator), dibayar ' + BLN_PJG[i.bulanThr - 1] },
+      { kode: (cariUr(/PPh\s*21/i) || {}).kode || kodeBaru(), uraian: 'Tunjangan PPh 21 ditanggung perusahaan (gross-up)', satuan: 'bulan', volume: 1, harga_satuan: h.tim.pphBln, rumus_volume: '', rumus_harga: '', kode_kategori: 'GAJ',
+        keterangan: 'Kalkulator SDM: PPh 21 setahun ' + fmt.rp(h.tim.pphTahun) + ' ÷ 12; TER kategori ' + h.kategori + ' Jan–Nov, Pasal 17 Desember; status ' + i.ptkp }
+    ];
+    if (i.makanShift > 0) L.push({ kode: (cariUr(/uang makan/i) || {}).kode || kodeBaru(), uraian: 'Uang makan/transport per shift', satuan: 'shift', volume: Math.round(h.shiftBln * i.petugas * 100) / 100, harga_satuan: i.makanShift, rumus_volume: '', rumus_harga: '', kode_kategori: 'GAJ', keterangan: 'Kalkulator SDM' });
+    // perkiraan nilai baru untuk pratinjau
+    const nA1 = i.petugas * a1, nA2 = h.tim.koord * i.koordTunj;
+    const perk = { A1: nA1, A2: nA2, A3: h.tim.lembur, A4: Math.round((nA1 + nA2) * (i.jkk + i.jkm + i.jhtP + i.jpP) / 100), A5: i.petugas * h.ptg.co.kes, A6: Math.round((nA1 + nA2) * i.thrKali / 12) };
+    L.forEach((x) => { x._baru = perk[x.kode] !== undefined ? perk[x.kode] : Math.round(x.volume * x.harga_satuan); x._lama = (P.find((q) => q.kode === x.kode) || {}).nilai; });
+    return L;
+  }
+  function terapkanSDM(h, d, done) {
+    const L = posSDM(h, d), tot = (a) => a.reduce((s, x) => s + (Number(x) || 0), 0);
+    const m = UI.modal({ title: 'Terapkan ke anggaran ' + d.rab.nama, size: 'lg',
+      body: `${UI.callout('fa-circle-info', 'Pos kelompok A berikut akan diperbarui (yang belum ada ditambahkan). Pos lain tidak diubah. Status anggaran tetap ' + esc(d.rab.status) + '.', 'biru')}
+        <table class="tbl"><thead><tr><th>Kode</th><th>Uraian</th><th class="num">Nilai sekarang</th><th class="num">Nilai baru</th></tr></thead><tbody>
+        ${L.map((x) => `<tr><td>${esc(x.kode)}</td><td>${esc(x.uraian)}<div class="fs-11 muted">${esc(x.keterangan)}</div></td><td class="num">${x._lama === undefined ? '<span class="muted">baru</span>' : fmt.rp(x._lama)}</td><td class="num"><b>${fmt.rp(x._baru)}</b></td></tr>`).join('')}
+        </tbody><tfoot><tr><td></td><td><b>Jumlah</b></td><td class="num">${fmt.rp(tot(L.map((x) => x._lama)))}</td><td class="num"><b>${fmt.rp(tot(L.map((x) => x._baru)))}</b></td></tr></tfoot></table>`,
+      foot: '<button class="btn btn-abu" data-x>Batal</button><button class="btn btn-hijau" data-ok><i class="fa-solid fa-check"></i> Terapkan</button>' });
+    m.$('[data-ok]').onclick = async (e) => {
+      const pos = L.map((x) => { const o = Object.assign({}, x); delete o._baru; delete o._lama; return o; });
+      try { await UI.run(e.currentTarget, () => API.call('rab.terapkanSDM', { id_rab: d.rab.id_rab, pos: pos, catatan: h.input.petugas + ' petugas × shift ' + h.input.jamShift + ' jam' }), 'Anggaran diperbarui dari Kalkulator SDM'); m.close(); done(); } catch (er) { }
+    };
+  }
+  async function unduhSDM(h) {
+    const X = await Lib.xlsx(), i = h.input, p = h.ptg, wb = X.utils.book_new();
+    const a = [['KALKULATOR SDM, LEMBUR & PPh 21 (GROSS-UP)'], [], ['ASUMSI']];
+    F_SDM.forEach((g) => g.f.forEach((f) => a.push([f[1], typeof i[f[0]] === 'boolean' ? (i[f[0]] ? 'Ya' : 'Tidak') : i[f[0]]])));
+    a.push([], ['POLA KERJA'], ['Shift per minggu (kebutuhan)', h.perluMinggu], ['Shift per petugas per minggu', h.shiftPerOrang], ['Lembur hari kerja (jam/minggu)', h.lemburHKMinggu], ['Kerja di hari istirahat (jam/minggu)', h.lemburIstMinggu],
+      ['Shift libur nasional (per bulan)', h.shiftLiburBln], ['Total jam lembur per petugas per bulan', h.lemburJamBln], ['Kepatuhan PP 35/2021', h.patuh ? 'Sesuai' : 'Melanggar']);
+    h.peringatan.forEach((x) => a.push(['Catatan', x.t]));
+    a.push([], ['BIAYA PER ORANG PER BULAN', 'Petugas', 'Koordinator']);
+    const k = h.kd || {}, kk = (f) => (h.kd ? f(h.kd) : '');
+    [['Gaji pokok + tunjangan tetap', (o) => o.upahTetap], ['Uang makan/transport', (o) => o.makan], ['Upah lembur', (o) => o.lembur], ['BPJS TK perusahaan', (o) => o.co.jkk + o.co.jkm + o.co.jht + o.co.jp],
+      ['BPJS Kesehatan perusahaan', (o) => o.co.kes], ['Cadangan THR', (o) => Math.round(o.thr / 12)], ['Tunjangan PPh 21 (rata-rata)', (o) => Math.round(o.pph.total / 12)], ['Total biaya perusahaan', (o) => o.biaya],
+      ['Potongan iuran pegawai', (o) => -(o.pg.jht + o.pg.jp + o.pg.kes)], ['Diterima petugas', (o) => o.diterima]].forEach((r) => a.push([r[0], r[1](p), kk(r[1])]));
+    a.push([], ['TIM PER BULAN'], ['Jumlah petugas', h.tim.orang], ['Biaya SDM tim per bulan', h.tim.biaya], ['PPh 21 ditanggung per tahun', h.tim.pphTahun]);
+    a.push([], ['PPh 21 PETUGAS SETAHUN', 'Penghasilan bruto', 'Tunjangan PPh = PPh dipotong', 'Dasar']);
+    p.bruto12.forEach((b, m) => a.push([BLN_PJG[m], b + p.pph.bulanan[m], p.pph.bulanan[m], m < 11 ? 'TER ' + h.kategori + ' ' + SDM.terPct(b + p.pph.bulanan[m], i.ptkp) + '%' : 'Pasal 17 setahun']));
+    const s = p.pph.rinci; a.push(['Setahun', s.bruto, s.pph, 'neto ' + s.neto + '; PTKP ' + s.ptkp + '; PKP ' + s.pkp]);
+    a.push([], ['BANDINGKAN POLA', 'Jam kerja/orang/minggu', 'Lembur/orang/minggu', 'PPh 21 tim/tahun', 'Biaya tim/bulan', 'Status']);
+    SDM.banding(i).forEach((x) => a.push([x.petugas + ' petugas × shift ' + x.jamShift + ' jam', x.jamMinggu, x.lemburMinggu, x.pphTahun, x.biaya, x.patuh ? 'Sesuai' : 'Melanggar']));
+    const ws = X.utils.aoa_to_sheet(a); ws['!cols'] = [{ wch: 46 }, { wch: 20 }, { wch: 24 }, { wch: 22 }, { wch: 18 }, { wch: 12 }];
+    X.utils.book_append_sheet(wb, ws, 'Kalkulator SDM'); X.writeFile(wb, 'Kalkulator_SDM_' + i.petugas + 'org_shift' + i.jamShift + 'jam.xlsx');
   }
 
   // ---------------- Rincian pos ----------------
