@@ -180,9 +180,10 @@
     ['Tenggat & denda', ['TGL_LAPORAN', 'TGL_BA', 'HK_BA_SETELAH_LAPORAN', 'HK_SETOR', 'DENDA_TELAT']],
     ['Kontrol & zonasi', ['BATAS_SETUJU_PENGELUARAN', 'TOLERANSI_SELISIH_IMPOR', 'BIAYA_TETAP_BULANAN', 'ZONASI_JAM_MULAI', 'ZONASI_JAM_SELESAI', 'DARURAT_MAKS', 'SESI_JAM']],
     ['Notifikasi email & WhatsApp', ['EMAIL_PIMPINAN', 'EMAIL_ADMIN', 'EMAIL_PENGHUBUNG_RS', 'NOTIF_WA_AKTIF', 'WA_PIMPINAN', 'WA_ADMIN', 'WA_PENGHUBUNG_RS']],
-    ['Pencocokan bank', ['BANK_POLA_QRIS', 'BANK_POLA_SETOR']]
+    ['Pencocokan bank', ['BANK_POLA_QRIS', 'BANK_POLA_SETOR']],
+    ['SDM & penggajian — lembur, UMK & BPJS', ['LEMBUR_PEMBAGI_UPAH', 'UMK_SIDOARJO', 'BPJS_JKK', 'BPJS_JKM', 'BPJS_JHT_PERUSAHAAN', 'BPJS_JHT_PEKERJA', 'BPJS_JP_PERUSAHAAN', 'BPJS_JP_PEKERJA', 'BPJS_JP_UPAH_MAKS', 'BPJS_KES_PERUSAHAAN', 'BPJS_KES_PEKERJA', 'BPJS_KES_UPAH_MAKS', 'BPJS_KES_MIN_UMK']]
   ];
-  const LABEL = { TAHAP_AKTIF: ['select', ['PRAOPERASI', 'OPERASI_SEMENTARA', 'OPERASI_PENUH', 'BERAKHIR']], TGL_TTD_PKS: ['date'], NOTIF_WA_AKTIF: ['select', ['TRUE', 'FALSE']], PKP_PENGELOLA: ['select', ['YA', 'TIDAK']], PPH23_DIPOTONG_RS: ['select', ['YA', 'TIDAK']], ZONASI_JAM_MULAI: ['time'], ZONASI_JAM_SELESAI: ['time'] };
+  const LABEL = { TAHAP_AKTIF: ['select', ['PRAOPERASI', 'OPERASI_SEMENTARA', 'OPERASI_PENUH', 'BERAKHIR']], TGL_TTD_PKS: ['date'], NOTIF_WA_AKTIF: ['select', ['TRUE', 'FALSE']], PKP_PENGELOLA: ['select', ['YA', 'TIDAK']], PPH23_DIPOTONG_RS: ['select', ['YA', 'TIDAK']], BPJS_KES_MIN_UMK: ['select', ['YA', 'TIDAK']], ZONASI_JAM_MULAI: ['time'], ZONASI_JAM_SELESAI: ['time'] };
   SP.Pages.pengaturan = {
     sub: 'Parameter bisnis, master data & logo',
     render(el, p) {
