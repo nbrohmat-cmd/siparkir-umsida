@@ -8,6 +8,10 @@
   const jam = (v) => (v === undefined || v === null || v === '' || Number(v) === 0 ? '<span class="muted">–</span>' : String(Math.round(Number(v) * 100) / 100).replace('.', ','));
   const jamT = (v) => String(Math.round((Number(v) || 0) * 100) / 100).replace('.', ',');
   const kali = (v) => (Number(v) ? String(Math.round(Number(v) * 100) / 100).replace('.', ',') + '×' : '<span class="muted">–</span>');
+  // metode upah lembur: Opsi 1 PP 35/2021 (pengali 1,5×–4×) atau Opsi 2 flat (setiap jam 1× tarif flat) — dari data gaji, atau dari aturan bila belum ada
+  const flatB = (b, a) => (b && b.metode_lembur ? /flat/i.test(b.metode_lembur) : !!(a && a.metode === 'flat'));
+  const kaliH = (v, f) => (f ? (Number(v) ? '1×' : '<span class="muted">–</span>') : kali(v));
+  const namaMetode = (f) => (f ? 'Opsi 2 — flat kebijakan perusahaan' : 'Opsi 1 — PP 35/2021');
   const tglHari = (t) => { const d = new Date(t + 'T00:00:00Z'); return HARI[d.getUTCDay()] + ' ' + Number(t.slice(8, 10)); };
   const BLN = (per) => fmt.per(per);
   const css = () => {
@@ -26,7 +30,7 @@
 
   SP.Pages.lembur = {
     title: () => (can.int() ? 'Lembur & Gaji' : can.role('SUPERVISOR') ? 'Kehadiran & Lembur' : 'Lembur Saya'),
-    sub: 'Kehadiran harian, lembur sesuai PP 35/2021 dan gaji bulanan pegawai PKWT',
+    sub: 'Kehadiran harian, lembur (PP 35/2021 atau flat sesuai pengaturan) dan gaji bulanan pegawai PKWT',
     prefetch() { if (can.int()) API.prefetch('gaji.rekap', { periode: S.periode }); else API.prefetch('gaji.saya', { periode: S.periode }); },
     render(el, p, ctx) {
       css();
@@ -57,7 +61,7 @@
     const stTeks = ['Draft', 'Diajukan', 'Disetujui', 'Dibayar'].filter((s) => st[s]).map((s) => UI.badge(s) + ' ' + st[s]).join(' &nbsp; ');
     tb.innerHTML = `<div class="row g-3 mb-1">
         <div class="col-md-6 col-xl-3">${UI.kpi({ v: fmt.rp(t.biaya_perusahaan), l: 'Biaya SDM ' + BLN(d.periode), sub: d.rows.length + ' pegawai · gaji, lembur, BPJS' + (t.tunj_pph ? ', tunjangan PPh' : ''), c: 'biru', i: 'fa-people-group' })}</div>
-        <div class="col-md-6 col-xl-3">${UI.kpi({ v: fmt.rp(t.upah_lembur), l: 'Upah Lembur', sub: jamT(t.jam_lembur_hk) + ' jam di hari kerja · ' + jamT(t.jam_lembur_libur) + ' jam di hari istirahat/libur', c: 'oranye', i: 'fa-user-clock' })}</div>
+        <div class="col-md-6 col-xl-3">${UI.kpi({ v: fmt.rp(t.upah_lembur), l: 'Upah Lembur · ' + (d.aturan && d.aturan.metode === 'flat' ? 'Opsi 2 flat' : 'Opsi 1 PP 35'), sub: jamT(t.jam_lembur_hk) + ' jam di hari kerja · ' + jamT(t.jam_lembur_libur) + ' jam di hari istirahat/libur' + (d.aturan && d.aturan.metode === 'flat' && t.upah_lembur_pp35 ? ' · menurut PP 35/2021: ' + fmt.rp(t.upah_lembur_pp35) : ''), c: 'oranye', i: 'fa-user-clock' })}</div>
         <div class="col-md-6 col-xl-3">${UI.kpi({ v: fmt.rp(t.diterima), l: 'Total Diterima Pegawai', sub: 'Setelah iuran BPJS pekerja' + (t.pph21 ? ' & PPh 21' : ''), c: 'hijau', i: 'fa-hand-holding-dollar' })}</div>
         <div class="col-md-6 col-xl-3">${UI.kpi({ v: fmt.rp(t.pph21), l: 'PPh 21 Pegawai', sub: t.tunj_pph ? 'Gross-up: ' + fmt.rp(t.tunj_pph) + ' ditanggung perusahaan' : 'Dipotong dari gaji (gross)', c: 'aqua', i: 'fa-receipt' })}</div></div>
       ${UI.callout('fa-calendar-check', `Status: ${stTeks || '—'} · Gaji & lembur ${BLN(d.periode)} dibayar paling lambat <b>${fmt.tgl(d.bayar_paling_lambat)}</b> (PKWT Pasal 5 ayat 2). Angka berstatus <b>Draft</b> masih mengikuti perubahan kehadiran; setelah <b>Diajukan</b> angka & rincian harian dibekukan.`, 'biru')}
@@ -154,7 +158,10 @@
         <tr><td colspan="2" class="fw-600 text-hijau">Penghasilan</td></tr>
         ${baris('Upah tetap', fmt.rp(b.upah_tetap), '', prorata)}
         ${b.potongan_alpa ? baris('Potongan tidak hadir tanpa alasan sah (' + b.alpa + ' hari)', neg(b.potongan_alpa), '', `${b.alpa} × ${fmt.rp(b.upah_bulan)} ÷ ${a.pembagi_harian || 21}`) : ''}
-        ${baris('Upah lembur', fmt.rp(b.upah_lembur), '', `${jamT(b.jam_lembur_hk)} jam hari kerja + ${jamT(b.jam_lembur_libur)} jam hari istirahat/libur → total pengali ${jamT(b.pengali_lembur)} × upah sejam ${fmt.rp(Math.round(b.upah_sejam))} (${fmt.rp(b.upah_bulan)} ÷ ${a.pembagi || 173})`)}
+        ${flatB(b, a)
+    ? baris('Upah lembur <span class="fs-11 muted">(Opsi 2 — flat)</span>', fmt.rp(b.upah_lembur), '', `${jamT(b.jam_lembur_hk)} jam hari kerja + ${jamT(b.jam_lembur_libur)} jam hari istirahat/libur → ${jamT(b.pengali_lembur)} jam dibayar × tarif ${fmt.rp(Math.round(b.upah_sejam))}/jam (${esc(b.tarif_lembur || (a.flat_dasar === 'tetap' ? 'gaji + tunjangan' : 'gaji pokok') + ' ÷ ' + (a.flat_hari || 25) + ' hari ÷ ' + (a.flat_jam || 8) + ' jam')}), tanpa pengali`)
+      + (b.upah_lembur_pp35 !== undefined && b.upah_lembur_pp35 !== '' ? baris('<span class="fs-12 muted">Pembanding: lembur menurut PP 35/2021 (Opsi 1)</span>', '<span class="fs-12 muted">' + fmt.rp(b.upah_lembur_pp35) + '</span>', 'sub', 'hanya terlihat oleh Admin Keuangan & Pimpinan') : '')
+    : baris('Upah lembur', fmt.rp(b.upah_lembur), '', `${jamT(b.jam_lembur_hk)} jam hari kerja + ${jamT(b.jam_lembur_libur)} jam hari istirahat/libur → total pengali ${jamT(b.pengali_lembur)} × upah sejam ${fmt.rp(Math.round(b.upah_sejam))} (${fmt.rp(b.upah_bulan)} ÷ ${a.pembagi || 173})`)}
         ${b.thr ? baris('THR', fmt.rp(b.thr)) : ''}${b.tunj_lain ? baris('Tunjangan tidak tetap lain', fmt.rp(b.tunj_lain)) : ''}
         ${b.tunj_pph ? baris('Tunjangan PPh 21 (gross-up)', fmt.rp(b.tunj_pph), '', 'ditanggung perusahaan, besarnya = PPh 21 yang dipotong') : ''}
         <tr><td colspan="2" class="fw-600 text-merah pt-2">Potongan</td></tr>
@@ -173,13 +180,13 @@
       ${(b.daftar_peringatan || []).length ? UI.callout('fa-triangle-exclamation', '<b>Peringatan</b><ul class="mb-0 ps-3 fs-13">' + b.daftar_peringatan.map((x) => '<li>' + esc(x) + '</li>').join('') + '</ul>', 'oranye') : ''}</div></div>`;
   }
   function tabelHarian(d, rupiah) {
-    const H = d.harian.filter((x) => x.tanggal >= d.periode + '-01' && x.status);
+    const H = d.harian.filter((x) => x.tanggal >= d.periode + '-01' && x.status), fl = flatB(d.bulan, d.aturan);
     if (!H.length) return UI.empty('Belum ada catatan kehadiran pada periode ini');
     return `<div class="tbl-wrap"><table class="tbl tbl-hadir"><thead><tr><th>Tanggal</th><th>Status</th><th>Shift / jam</th><th>Jenis hari</th><th class="num">Jam kerja</th><th class="num">Normal</th><th class="num">Lembur</th><th class="num">Pengali</th>${rupiah && d.rupiah ? '<th class="num">Upah lembur</th>' : ''}<th>Catatan</th></tr></thead><tbody>
       ${H.map((x) => `<tr class="${x.libur_resmi ? 'r-libur' : x.jenis === 'Istirahat mingguan' ? 'r-ist' : ''} ${x.hari === 0 ? 'r-min' : ''} ${(x.flags || []).length ? 'r-flag' : ''} ${x.status === 'Hadir' && !x.dihitung ? 'r-luar' : ''}">
         <td>${tglHari(x.tanggal)}</td><td>${UI.badge(x.status, x.status === 'Hadir' ? 'hijau' : x.status === 'Alpa' ? 'merah' : 'abu')}</td>
         <td>${x.status === 'Hadir' ? esc(x.id_shift ? namaShift(x.id_shift) : 'Jam khusus') + ` <span class="muted fs-12">${esc(x.masuk || '')}–${esc(x.pulang || '')}</span>` : ''}</td>
-        <td>${x.jenis ? UI.badge(x.jenis, WARNA_JENIS[x.jenis]) : ''}</td><td class="num">${jam(x.jam)}</td><td class="num">${jam(x.jam_normal)}</td><td class="num">${jam(x.jam_lembur)}</td><td class="num">${kali(x.pengali)}</td>
+        <td>${x.jenis ? UI.badge(x.jenis, WARNA_JENIS[x.jenis]) : ''}</td><td class="num">${jam(x.jam)}</td><td class="num">${jam(x.jam_normal)}</td><td class="num">${jam(x.jam_lembur)}</td><td class="num">${kaliH(x.pengali, fl)}</td>
         ${rupiah && d.rupiah ? `<td class="num">${x.upah_lembur ? fmt.rp(x.upah_lembur) : '<span class="muted">–</span>'}</td>` : ''}
         <td class="fl">${(x.flags || []).map(esc).join('<br>')}${x.catatan ? `<span class="muted">${(x.flags || []).length ? '<br>' : ''}${esc(x.catatan)}</span>` : ''}${x.makan ? `<span class="text-hijau">${(x.flags || []).length || x.catatan ? '<br>' : ''}<i class="fa-solid fa-utensils"></i> jatah makan</span>` : ''}</td></tr>`).join('')}</tbody></table></div>`;
   }
@@ -194,7 +201,7 @@
     const box = document.createElement('div'); box.style.cssText = 'position:fixed;left:-10000px;top:0;z-index:-1';
     const set = S.boot.set || {};
     box.innerHTML = `<div class="doc" style="font-size:11px"><div class="kop"><div class="tx"><b>${esc(set.NAMA_PENGELOLA || 'Pengelola Parkir')}</b>Slip Gaji & Lembur — ${esc(BLN(d.periode))}</div></div>${slipHtml(d)}<h4 style="margin-top:10px">Rincian per hari</h4>${tabelHarian(d, true)}${mingguHtml(d)}
-      <p style="margin-top:8px;color:#555">Lembur dihitung sesuai PP 35/2021 dan PKWT. Dicetak ${esc(fmt.tglw(SP.nowLocal()))} dari ${esc(set.NAMA_APLIKASI || 'SiParkir')}.</p></div>`;
+      <p style="margin-top:8px;color:#555">Lembur dihitung dengan ${flatB(b, d.aturan) ? 'metode flat kebijakan perusahaan (Opsi 2)' : 'ketentuan PP 35/2021 (Opsi 1)'} sesuai pengaturan aplikasi. Dicetak ${esc(fmt.tglw(SP.nowLocal()))} dari ${esc(set.NAMA_APLIKASI || 'SiParkir')}.</p></div>`;
     document.body.appendChild(box);
     try {
       const nama = 'Slip_' + String(b.nama || d.pegawai.nama).replace(/[^A-Za-z0-9]+/g, '_') + '_' + d.periode + '.pdf';
@@ -255,7 +262,7 @@
         <td>${hadir ? `<input type="time" class="form-control" data-f="jam_masuk" value="${esc(x.jam_masuk)}" ${dis}>` : ''}</td>
         <td>${hadir ? `<input type="time" class="form-control" data-f="jam_pulang" value="${esc(x.jam_pulang)}" ${dis}>` : ''}</td>
         <td class="text-center">${hadir ? `<input type="checkbox" class="form-check-input" data-f="lembur_diperintah" ${x.lembur_diperintah ? 'checked' : ''} ${dis} title="Lembur atas perintah tertulis / jadwal">` : ''}</td>
-        <td>${h.jenis ? UI.badge(h.jenis, WARNA_JENIS[h.jenis]) : ''}</td><td class="num">${jam(h.jam)}</td><td class="num">${jam(h.jam_lembur)}</td><td class="num">${kali(h.pengali)}</td>
+        <td>${h.jenis ? UI.badge(h.jenis, WARNA_JENIS[h.jenis]) : ''}</td><td class="num">${jam(h.jam)}</td><td class="num">${jam(h.jam_lembur)}</td><td class="num">${kaliH(h.pengali, flatB(hasil.bulan, hasil.aturan))}</td>
         ${rp ? `<td class="num">${h.upah_lembur ? fmt.rp(h.upah_lembur) : '<span class="muted">–</span>'}</td>` : ''}
         <td><input class="form-control ct" data-f="catatan" maxlength="200" value="${esc(x.catatan)}" placeholder="catatan" ${dis}>${(h.flags || []).length ? `<div class="fl">${h.flags.map(esc).join('<br>')}</div>` : ''}${luar && x.status ? '<div class="fl">Di luar masa PKWT</div>' : ''}</td></tr>`;
     }
@@ -269,7 +276,7 @@
           <div class="${k}">${UI.mini('Shift dikerjakan', fmt.n(b.hadir), 'hijau', jamT(b.jam_kerja) + ' jam kerja')}</div>
           <div class="${k}">${UI.mini('Lembur hari kerja', jamT(b.jam_lembur_hk) + ' jam', 'oranye')}</div>
           <div class="${k}">${UI.mini('Lembur hari istirahat/libur', jamT(b.jam_lembur_libur) + ' jam', 'merah')}</div>
-          <div class="${k}">${UI.mini('Total pengali', jamT(b.pengali_lembur) + '×', 'biru', rp && b.upah_sejam ? 'upah sejam ' + fmt.rp(Math.round(b.upah_sejam)) : '')}</div>
+          <div class="${k}">${flatB(b, hasil.aturan) ? UI.mini('Jam lembur dibayar', jamT(b.pengali_lembur) + ' jam', 'biru', 'Opsi 2 flat · 1×' + (rp && b.upah_sejam ? ' · ' + fmt.rp(Math.round(b.upah_sejam)) + '/jam' : '')) : UI.mini('Total pengali', jamT(b.pengali_lembur) + '×', 'biru', 'PP 35/2021' + (rp && b.upah_sejam ? ' · upah sejam ' + fmt.rp(Math.round(b.upah_sejam)) : ''))}</div>
           ${rp ? `<div class="${k}">${UI.mini('Upah lembur', fmt.rp(b.upah_lembur), 'hijau', can.int() || d.pegawai.id_pengguna === S.user.id ? '<a href="#" data-slip>Lihat rincian gaji →</a>' : '')}</div>` : ''}
           <div class="${k}">${UI.mini('Jatah makan lembur ≥ 4 jam', fmt.n(b.jatah_makan) + ' kali', '')}</div></div>
           ${(b.daftar_peringatan || []).length ? '<div class="mt-2">' + UI.callout('fa-triangle-exclamation', '<ul class="mb-0 ps-3 fs-12">' + b.daftar_peringatan.slice(0, 12).map((x) => '<li>' + esc(x) + '</li>').join('') + (b.daftar_peringatan.length > 12 ? '<li>…</li>' : '') + '</ul>', 'oranye') + '</div>' : ''}` });
@@ -423,12 +430,20 @@
     tb.innerHTML = UI.skBox(1);
     API.swr('gaji.aturan', { periode: S.periode }, (a) => {
       if (!ctx.live()) return;
-      const B = a.bpjs, pc = (v) => String(v).replace('.', ',') + '%';
-      tb.innerHTML = UI.panel({ t: 'Cara aplikasi menghitung lembur & gaji', i: 'fa-scale-balanced', body: `<ol class="mb-0 lh-lg">
-        <li><b>Upah sejam</b> = (gaji pokok + tunjangan tetap) ÷ <b>${a.pembagi}</b> (PP 35/2021 Pasal 32). Contoh: Rp3.300.000 ÷ ${a.pembagi} = ${fmt.rp(Math.round(3300000 / a.pembagi))}.</li>
+      const B = a.bpjs, pc = (v) => String(v).replace('.', ',') + '%', fA = a.metode === 'flat';
+      const dasarF = a.flat_dasar === 'tetap' ? 'gaji pokok + tunjangan tetap' : 'gaji pokok', tarifF = Math.round(3000000 / a.flat_hari / a.flat_jam);
+      const contoh35 = Math.round(3000000 / a.pembagi), opsi = (aktif, judul, isi) => (!aktif && !can.int() ? '' : `<div class="${can.int() ? 'col-md-6' : 'col-12'}"><div class="border rounded-3 p-3 h-100 ${aktif ? 'border-success border-2' : 'opacity-75'}"><div class="d-flex justify-content-between gap-2 mb-1"><b>${judul}</b>${aktif ? UI.badge('Dipakai', 'hijau') : UI.badge('Tidak dipakai', 'abu')}</div><div class="fs-13">${isi}</div></div></div>`);
+      tb.innerHTML = UI.panel({ t: 'Metode upah lembur', i: 'fa-sliders', body: `<div class="row g-2">
+          ${opsi(!fA, 'Opsi 1 — sesuai PP 35/2021', `Upah sejam = (gaji pokok + tunjangan tetap) ÷ ${a.pembagi}. Jam lembur dikali pengali: hari kerja 1,5× lalu 2×; hari istirahat/libur 2×, 3×, 4×.<div class="muted mt-1">Contoh gaji Rp3.000.000, shift 12 jam di hari kerja (4 jam lembur): 7,5 × ${fmt.rp(contoh35)} = <b>${fmt.rp(Math.round(7.5 * 3000000 / a.pembagi))}</b>.</div>`)}
+          ${opsi(fA, 'Opsi 2 — flat kebijakan perusahaan', `Tarif per jam = ${dasarF} ÷ ${a.flat_hari} hari ÷ ${a.flat_jam} jam. Setiap jam lembur (hari kerja, istirahat maupun libur) dibayar 1× tarif, tanpa pengali.<div class="muted mt-1">Contoh gaji Rp3.000.000: ${fmt.rp(3000000)} ÷ ${a.flat_hari} ÷ ${a.flat_jam} = ${fmt.rp(tarifF)}/jam; shift 12 jam di hari kerja (4 jam lembur) = <b>${fmt.rp(4 * tarifF)}</b>.</div>`)}</div>
+        <p class="fs-12 muted mb-0 mt-2">Jam lembur, batas 4 jam/hari & 18 jam/minggu, perintah lembur dan jatah makan dihitung sama di kedua opsi. Gaji yang sudah diajukan tidak berubah bila opsi diganti; yang berubah hanya rekap berstatus Draft.</p>`,
+        foot: can.role('SUPER_ADMIN', 'PIMPINAN') ? '<span>Opsi dipilih di <a href="#/pengaturan">Pengaturan → Parameter Bisnis → SDM & penggajian → LEMBUR_METODE</a>.</span>' : '' }) +
+        UI.panel({ t: 'Cara aplikasi menghitung lembur & gaji', i: 'fa-scale-balanced', body: `<ol class="mb-0 lh-lg">
+        ${fA ? `<li><b>Tarif lembur per jam (Opsi 2 — flat)</b> = ${dasarF} ÷ <b>${a.flat_hari}</b> hari ÷ <b>${a.flat_jam}</b> jam. Contoh: Rp3.000.000 ÷ ${a.flat_hari} ÷ ${a.flat_jam} = ${fmt.rp(tarifF)}. Upah lembur = jam lembur × tarif (1×). Butir 3–4 di bawah (pengali PP 35/2021) hanya dipakai sebagai pembanding.</li>`
+    : `<li><b>Upah sejam (Opsi 1 — PP 35/2021)</b> = (gaji pokok + tunjangan tetap) ÷ <b>${a.pembagi}</b> (PP 35/2021 Pasal 32). Contoh: Rp3.300.000 ÷ ${a.pembagi} = ${fmt.rp(Math.round(3300000 / a.pembagi))}.</li>`}
         <li><b>Waktu kerja normal</b>: sistem 5 hari = 8 jam/hari, sistem 6 hari = 7 jam/hari, 40 jam/minggu. Pada shift 12 jam (sistem 5 hari): 8 jam pertama normal, jam ke-9 s.d. ke-12 lembur.</li>
-        <li><b>Lembur di hari kerja</b>: jam lembur pertama <b>1,5×</b> upah sejam, jam berikutnya <b>2×</b>. Shift 12 jam = 1,5 + 2 + 2 + 2 = <b>7,5×</b> upah sejam.</li>
-        <li><b>Hari istirahat mingguan & hari libur resmi</b>: seluruh jam kerja dihitung lembur. Sistem 5 hari: jam 1–8 <b>2×</b>, jam ke-9 <b>3×</b>, jam 10–12 <b>4×</b> (12 jam = 31×). Sistem 6 hari: jam 1–7 2×, jam ke-8 3×, jam 9–11 4×.</li>
+        <li><b>Lembur di hari kerja</b>${fA ? ' (Opsi 1, pembanding)' : ''}: jam lembur pertama <b>1,5×</b> upah sejam, jam berikutnya <b>2×</b>. Shift 12 jam = 1,5 + 2 + 2 + 2 = <b>7,5×</b> upah sejam.</li>
+        <li><b>Hari istirahat mingguan & hari libur resmi</b>: seluruh jam kerja dihitung lembur${fA ? ' (Opsi 2: setiap jam 1× tarif flat; pengali berikut berlaku untuk Opsi 1)' : ''}. Sistem 5 hari: jam 1–8 <b>2×</b>, jam ke-9 <b>3×</b>, jam 10–12 <b>4×</b> (12 jam = 31×). Sistem 6 hari: jam 1–7 2×, jam ke-8 3×, jam 9–11 4×.</li>
         <li><b>Hari istirahat mingguan</b> = hari kerja ke-6 dan seterusnya (sistem 5 hari) atau ke-7 (sistem 6 hari) dalam satu minggu Senin–Minggu. Hari libur resmi diambil dari menu Pengaturan → Hari Libur.</li>
         <li><b>Batas</b> (PP 35/2021 Pasal 26): lembur paling lama 4 jam/hari dan 18 jam/minggu di hari kerja. Pelanggaran tetap dibayar sesuai jam yang dikerjakan tetapi diberi peringatan.</li>
         <li><b>Perintah lembur</b>: lembur dibayar bila atas perintah tertulis atau sesuai jadwal (PKWT Pasal 4 ayat 1). Hilangkan centang "Perintah lembur" untuk jam lembur yang tidak diperintahkan.</li>
@@ -453,8 +468,8 @@
     const H = d.harian.filter((x) => x.tanggal >= d.periode + '-01');
     const a = [['KEHADIRAN & LEMBUR — ' + d.pegawai.nama + ' — ' + BLN(d.periode)], [], K.map((k) => k[0])].concat(H.map((x) => K.map((k) => k[1](x))));
     const ws = X.utils.aoa_to_sheet(a); ws['!cols'] = K.map((k, i) => ({ wch: i === K.length - 2 ? 50 : 12 })); X.utils.book_append_sheet(wb, ws, 'Kehadiran');
-    const b = d.bulan, r = [['RINGKASAN'], ['Shift dikerjakan', b.hadir], ['Jam kerja', b.jam_kerja], ['Lembur hari kerja (jam)', b.jam_lembur_hk], ['Lembur hari istirahat/libur (jam)', b.jam_lembur_libur], ['Total pengali', b.pengali_lembur], ['Jatah makan', b.jatah_makan]];
-    if (d.rupiah) r.push(['Upah sejam', b.upah_sejam], ['Upah lembur', b.upah_lembur], ['Upah tetap', b.upah_tetap], ['Gaji diterima', b.diterima]);
+    const b = d.bulan, r = [['RINGKASAN'], ['Shift dikerjakan', b.hadir], ['Jam kerja', b.jam_kerja], ['Lembur hari kerja (jam)', b.jam_lembur_hk], ['Lembur hari istirahat/libur (jam)', b.jam_lembur_libur], ['Total pengali', b.pengali_lembur], ['Jatah makan', b.jatah_makan], ['Metode upah lembur', namaMetode(flatB(b, d.aturan))]];
+    if (d.rupiah) r.push([flatB(b, d.aturan) ? 'Tarif lembur per jam (flat)' : 'Upah sejam', b.upah_sejam], ['Upah lembur', b.upah_lembur], ['Upah tetap', b.upah_tetap], ['Gaji diterima', b.diterima]);
     r.push([], ['PER MINGGU', 'Hari kerja', 'Hari istirahat dipakai', 'Kerja di libur resmi', 'Lembur hari kerja', 'Lembur istirahat/libur', 'Catatan']);
     (d.minggu || []).forEach((m) => r.push([m.senin, m.hari_kerja, m.hari_istirahat, m.hari_libur, m.lembur_hk, m.lembur_libur, (m.flags || []).join('; ')]));
     (b.daftar_peringatan || []).forEach((x, i) => { if (!i) r.push([], ['PERINGATAN']); r.push(['', x]); });
@@ -465,7 +480,7 @@
     const d = await API.raw('gaji.rekap', { periode, harian: true }), X = await Lib.xlsx(), wb = X.utils.book_new();
     const C = [['Nama', 'nama'], ['Jabatan', 'jabatan'], ['Status', 'status'], ['Metode PPh 21', 'metode_pph'], ['PTKP', 'ptkp'], ['Gaji pokok + tunj. tetap', 'upah_bulan'], ['Hari aktif', 'hari_aktif'], ['Upah tetap dibayar', 'upah_tetap'],
       ['Shift', 'hadir'], ['Alpa (hari)', 'alpa'], ['Potongan alpa', 'potongan_alpa'], ['Jam kerja', 'jam_kerja'], ['Lembur hari kerja (jam)', 'jam_lembur_hk'], ['Lembur istirahat/libur (jam)', 'jam_lembur_libur'], ['Total pengali', 'pengali_lembur'],
-      ['Upah sejam', 'upah_sejam'], ['Upah lembur', 'upah_lembur'], ['THR', 'thr'], ['Tunjangan lain', 'tunj_lain'], ['Tunjangan PPh (gross-up)', 'tunj_pph'], ['Bruto PPh 21', 'bruto'], ['PPh 21', 'pph21'], ['Dasar PPh 21', 'dasar_pph'],
+      ['Metode lembur', 'metode_lembur'], ['Upah sejam / tarif lembur', 'upah_sejam'], ['Upah lembur', 'upah_lembur'], ['Lembur menurut PP 35/2021 (pembanding)', 'upah_lembur_pp35'], ['THR', 'thr'], ['Tunjangan lain', 'tunj_lain'], ['Tunjangan PPh (gross-up)', 'tunj_pph'], ['Bruto PPh 21', 'bruto'], ['PPh 21', 'pph21'], ['Dasar PPh 21', 'dasar_pph'],
       ['JHT pekerja', 'jht_k'], ['JP pekerja', 'jp_k'], ['BPJS Kes pekerja', 'kes_k'], ['Potongan lain', 'potongan_lain'], ['GAJI DITERIMA', 'diterima'],
       ['JKK', 'jkk'], ['JKM', 'jkm'], ['JHT perusahaan', 'jht_p'], ['JP perusahaan', 'jp_p'], ['BPJS Kes perusahaan', 'kes_p'], ['BIAYA PERUSAHAAN', 'biaya_perusahaan'], ['Jatah makan', 'jatah_makan'], ['Peringatan', (r) => (r.daftar_peringatan || []).join('; ')], ['Catatan', 'catatan']];
     const v = (r, c) => (typeof c[1] === 'function' ? c[1](r) : r[c[1]] === undefined ? '' : r[c[1]]);
@@ -475,8 +490,10 @@
     const K = kolomHarian(true), h = [['Pegawai'].concat(K.map((k) => k[0]))];
     d.rows.forEach((r) => (r.harian || []).filter((x) => x.status && x.tanggal >= periode + '-01').forEach((x) => h.push([r.nama].concat(K.map((k) => k[1](Object.assign({ flags: [] }, x)))))));
     const w2 = X.utils.aoa_to_sheet(h); w2['!cols'] = [{ wch: 24 }].concat(K.map(() => ({ wch: 12 }))); X.utils.book_append_sheet(wb, w2, 'Rincian Harian');
-    const A = d.aturan, B = A.bpjs, t = [['CARA MENGHITUNG'], ['Upah sejam', '(gaji pokok + tunjangan tetap) ÷ ' + A.pembagi], ['Lembur hari kerja', 'jam ke-1 1,5×; jam berikutnya 2× upah sejam'],
-      ['Hari istirahat/libur (5 hari kerja)', 'jam 1–8 2×; jam 9 3×; jam 10–12 4×'], ['Hari istirahat/libur (6 hari kerja)', 'jam 1–7 2×; jam 8 3×; jam 9–11 4×'], ['Hari istirahat mingguan', 'hari kerja ke-6 dst. (5 hari) / ke-7 (6 hari) dalam minggu Senin–Minggu'],
+    const A = d.aturan, B = A.bpjs, fA = A.metode === 'flat', t = [['CARA MENGHITUNG'], ['Metode upah lembur yang dipakai', namaMetode(fA)],
+      ['Opsi 2 — flat', 'tarif per jam = ' + (A.flat_dasar === 'tetap' ? 'gaji pokok + tunjangan tetap' : 'gaji pokok') + ' ÷ ' + A.flat_hari + ' hari ÷ ' + A.flat_jam + ' jam; setiap jam lembur (hari kerja, istirahat & libur) dibayar 1× tarif' + (fA ? ' — DIPAKAI' : ' — tidak dipakai')],
+      ['Opsi 1 — Upah sejam', '(gaji pokok + tunjangan tetap) ÷ ' + A.pembagi + (fA ? ' — tidak dipakai, hanya pembanding' : ' — DIPAKAI')], ['Lembur hari kerja (Opsi 1)', 'jam ke-1 1,5×; jam berikutnya 2× upah sejam'],
+      ['Hari istirahat/libur 5 hari kerja (Opsi 1)', 'jam 1–8 2×; jam 9 3×; jam 10–12 4×'], ['Hari istirahat/libur 6 hari kerja (Opsi 1)', 'jam 1–7 2×; jam 8 3×; jam 9–11 4×'], ['Hari istirahat mingguan', 'hari kerja ke-6 dst. (5 hari) / ke-7 (6 hari) dalam minggu Senin–Minggu'],
       ['Batas lembur', '4 jam/hari & 18 jam/minggu di hari kerja'], ['UMK', A.umk], ['BPJS', `JKK ${B.jkk}%, JKM ${B.jkm}%, JHT ${B.jht_p}% + ${B.jht_k}%, JP ${B.jp_p}% + ${B.jp_k}%, Kesehatan ${B.kes_p}% + ${B.kes_k}%`],
       ['PPh 21', 'TER PP 58/2023 Jan–Nov; Pasal 17 setahun di Desember/bulan terakhir PKWT'], ['Potongan alpa', 'upah ÷ ' + A.pembagi_harian + ' per hari']];
     const w3 = X.utils.aoa_to_sheet(t); w3['!cols'] = [{ wch: 36 }, { wch: 90 }]; X.utils.book_append_sheet(wb, w3, 'Cara Menghitung');
