@@ -9,9 +9,17 @@
   const jamT = (v) => String(Math.round((Number(v) || 0) * 100) / 100).replace('.', ',');
   const kali = (v) => (Number(v) ? String(Math.round(Number(v) * 100) / 100).replace('.', ',') + '×' : '<span class="muted">–</span>');
   // metode upah lembur: Opsi 1 PP 35/2021 (pengali 1,5×–4×) atau Opsi 2 flat (setiap jam 1× tarif flat) — dari data gaji, atau dari aturan bila belum ada
-  const flatB = (b, a) => (b && b.metode_lembur ? /flat/i.test(b.metode_lembur) : !!(a && a.metode === 'flat'));
+  // gaji yang sudah dibekukan memakai metode saat dibekukan (tanpa keterangan = versi 1.7.0 = PP 35/2021), bukan pengaturan saat ini
+  const flatB = (b, a, status) => (b && b.metode_lembur ? /flat/i.test(b.metode_lembur) : !(status && status !== 'Draft') && !!(a && a.metode === 'flat'));
   const kaliH = (v, f) => (f ? (Number(v) ? '1×' : '<span class="muted">–</span>') : kali(v));
   const namaMetode = (f) => (f ? 'Opsi 2 — flat kebijakan perusahaan' : 'Opsi 1 — PP 35/2021');
+  // gaji beku yang metodenya berbeda dengan pengaturan sekarang → jelaskan supaya tidak dikira salah hitung
+  const catatanBeku = (d) => {
+    if (!d || !d.status || d.status === 'Draft' || !d.aturan || !d.aturan.metode || !d.bulan) return '';
+    const fB = flatB(d.bulan, null), fS = d.aturan.metode === 'flat';
+    if (fB === fS) return '';
+    return UI.callout('fa-lock', `Gaji ini sudah <b>${esc(d.status)}</b> dan dibekukan dengan <b>${namaMetode(fB)}</b>. Pengaturan sekarang <b>${namaMetode(fS)}</b>, yang berlaku untuk gaji berstatus Draft. Untuk menghitung ulang dengan metode sekarang: ${d.status === 'Diajukan' ? '<b>Kembalikan ke Draft</b> di tab Rekap Gaji' : 'Super Admin menekan <b>Buka</b> di tab Rekap Gaji'} → ajukan lagi.`, 'biru');
+  };
   const tglHari = (t) => { const d = new Date(t + 'T00:00:00Z'); return HARI[d.getUTCDay()] + ' ' + Number(t.slice(8, 10)); };
   const BLN = (per) => fmt.per(per);
   const css = () => {
@@ -145,7 +153,7 @@
     const kh = m.$('[data-kh]'); if (kh) kh.onclick = () => { m.close(); Router.go('lembur', { tab: 'hadir', peg: idPeg }); };
     m.$('[data-pdf]').onclick = (e) => UI.run(e.currentTarget, () => slipPdf(d));
   }
-  function slipHtml(d) {
+  function slipHtml(d, cetak) {
     const b = d.bulan, peg = d.pegawai, a = d.aturan || {};
     const baris = (l, v, cls, sub) => `<tr class="${cls || ''}"><td>${l}${sub ? `<div class="fs-11 muted">${sub}</div>` : ''}</td><td class="r">${v}</td></tr>`;
     const neg = (v) => (Number(v) ? '−' + fmt.rp(v) : fmt.rp(0));
@@ -153,15 +161,15 @@
     const pph = b.rinci_pph;
     const dasarPph = pph ? `Setahun: bruto ${fmt.rp(pph.bruto)} − biaya jabatan ${fmt.rp(pph.biaya_jabatan)} − iuran JHT/JP ${fmt.rp(pph.iuran)} = neto ${fmt.rp(pph.neto)}; PTKP ${esc(b.ptkp)} ${fmt.rp(pph.ptkp)}; PKP ${fmt.rp(pph.pkp)}; PPh setahun ${fmt.rp(pph.pph_setahun)} − sudah dipotong ${fmt.rp(pph.sudah_dipotong)}` : esc(b.dasar_pph || '');
     const status = d.status === 'Draft' ? UI.badge('Draft') + ' <span class="fs-12 muted">perhitungan sementara — mengikuti perubahan kehadiran</span>' : UI.badge(d.status) + (b.diajukan_oleh ? ` <span class="fs-12 muted">diajukan ${esc(b.diajukan_oleh)}${b.disetujui_oleh ? ' · disetujui ' + esc(b.disetujui_oleh) : ''}${b.tgl_bayar ? ' · dibayar ' + fmt.tgl(b.tgl_bayar) : ''}</span>` : '');
-    return `<div class="d-flex flex-wrap justify-content-between gap-2 mb-2"><div><div class="fw-700 fs-16">${esc(b.nama || peg.nama)}</div><div class="fs-13 muted">${esc(b.jabatan || peg.jabatan || '')}${peg.lokasi_tugas ? ' · ' + esc(namaLokasi(peg.lokasi_tugas)) : ''} · PPh 21 ${esc(b.metode_pph || '')} · PTKP ${esc(b.ptkp || '')}</div></div><div class="text-end"><div class="fw-600">${BLN(d.periode)}</div><div>${status}</div></div></div>
+    return `${cetak ? '' : catatanBeku(d)}<div class="d-flex flex-wrap justify-content-between gap-2 mb-2"><div><div class="fw-700 fs-16">${esc(b.nama || peg.nama)}</div><div class="fs-13 muted">${esc(b.jabatan || peg.jabatan || '')}${peg.lokasi_tugas ? ' · ' + esc(namaLokasi(peg.lokasi_tugas)) : ''} · PPh 21 ${esc(b.metode_pph || '')} · PTKP ${esc(b.ptkp || '')}</div></div><div class="text-end"><div class="fw-600">${BLN(d.periode)}</div><div>${status}</div></div></div>
       <div class="row g-3"><div class="col-lg-6"><table class="slip-t w-100"><tbody>
         <tr><td colspan="2" class="fw-600 text-hijau">Penghasilan</td></tr>
         ${baris('Upah tetap', fmt.rp(b.upah_tetap), '', prorata)}
         ${b.potongan_alpa ? baris('Potongan tidak hadir tanpa alasan sah (' + b.alpa + ' hari)', neg(b.potongan_alpa), '', `${b.alpa} × ${fmt.rp(b.upah_bulan)} ÷ ${a.pembagi_harian || 21}`) : ''}
-        ${flatB(b, a)
+        ${flatB(b, a, d.status)
     ? baris('Upah lembur <span class="fs-11 muted">(Opsi 2 — flat)</span>', fmt.rp(b.upah_lembur), '', `${jamT(b.jam_lembur_hk)} jam hari kerja + ${jamT(b.jam_lembur_libur)} jam hari istirahat/libur → ${jamT(b.pengali_lembur)} jam dibayar × tarif ${fmt.rp(Math.round(b.upah_sejam))}/jam (${esc(b.tarif_lembur || (a.flat_dasar === 'tetap' ? 'gaji + tunjangan' : 'gaji pokok') + ' ÷ ' + (a.flat_hari || 25) + ' hari ÷ ' + (a.flat_jam || 8) + ' jam')}), tanpa pengali`)
       + (b.upah_lembur_pp35 !== undefined && b.upah_lembur_pp35 !== '' ? baris('<span class="fs-12 muted">Pembanding: lembur menurut PP 35/2021 (Opsi 1)</span>', '<span class="fs-12 muted">' + fmt.rp(b.upah_lembur_pp35) + '</span>', 'sub', 'hanya terlihat oleh Admin Keuangan & Pimpinan') : '')
-    : baris('Upah lembur', fmt.rp(b.upah_lembur), '', `${jamT(b.jam_lembur_hk)} jam hari kerja + ${jamT(b.jam_lembur_libur)} jam hari istirahat/libur → total pengali ${jamT(b.pengali_lembur)} × upah sejam ${fmt.rp(Math.round(b.upah_sejam))} (${fmt.rp(b.upah_bulan)} ÷ ${a.pembagi || 173})`)}
+    : baris('Upah lembur <span class="fs-11 muted">(Opsi 1 — PP 35/2021)</span>', fmt.rp(b.upah_lembur), '', `${jamT(b.jam_lembur_hk)} jam hari kerja + ${jamT(b.jam_lembur_libur)} jam hari istirahat/libur → total pengali ${jamT(b.pengali_lembur)} × upah sejam ${fmt.rp(Math.round(b.upah_sejam))} (${fmt.rp(b.upah_bulan)} ÷ ${a.pembagi || 173})`)}
         ${b.thr ? baris('THR', fmt.rp(b.thr)) : ''}${b.tunj_lain ? baris('Tunjangan tidak tetap lain', fmt.rp(b.tunj_lain)) : ''}
         ${b.tunj_pph ? baris('Tunjangan PPh 21 (gross-up)', fmt.rp(b.tunj_pph), '', 'ditanggung perusahaan, besarnya = PPh 21 yang dipotong') : ''}
         <tr><td colspan="2" class="fw-600 text-merah pt-2">Potongan</td></tr>
@@ -180,7 +188,7 @@
       ${(b.daftar_peringatan || []).length ? UI.callout('fa-triangle-exclamation', '<b>Peringatan</b><ul class="mb-0 ps-3 fs-13">' + b.daftar_peringatan.map((x) => '<li>' + esc(x) + '</li>').join('') + '</ul>', 'oranye') : ''}</div></div>`;
   }
   function tabelHarian(d, rupiah) {
-    const H = d.harian.filter((x) => x.tanggal >= d.periode + '-01' && x.status), fl = flatB(d.bulan, d.aturan);
+    const H = d.harian.filter((x) => x.tanggal >= d.periode + '-01' && x.status), fl = flatB(d.bulan, d.aturan, d.status);
     if (!H.length) return UI.empty('Belum ada catatan kehadiran pada periode ini');
     return `<div class="tbl-wrap"><table class="tbl tbl-hadir"><thead><tr><th>Tanggal</th><th>Status</th><th>Shift / jam</th><th>Jenis hari</th><th class="num">Jam kerja</th><th class="num">Normal</th><th class="num">Lembur</th><th class="num">Pengali</th>${rupiah && d.rupiah ? '<th class="num">Upah lembur</th>' : ''}<th>Catatan</th></tr></thead><tbody>
       ${H.map((x) => `<tr class="${x.libur_resmi ? 'r-libur' : x.jenis === 'Istirahat mingguan' ? 'r-ist' : ''} ${x.hari === 0 ? 'r-min' : ''} ${(x.flags || []).length ? 'r-flag' : ''} ${x.status === 'Hadir' && !x.dihitung ? 'r-luar' : ''}">
@@ -200,8 +208,8 @@
     const b = d.bulan, h2p = await Lib.pdf();
     const box = document.createElement('div'); box.style.cssText = 'position:fixed;left:-10000px;top:0;z-index:-1';
     const set = S.boot.set || {};
-    box.innerHTML = `<div class="doc" style="font-size:11px"><div class="kop"><div class="tx"><b>${esc(set.NAMA_PENGELOLA || 'Pengelola Parkir')}</b>Slip Gaji & Lembur — ${esc(BLN(d.periode))}</div></div>${slipHtml(d)}<h4 style="margin-top:10px">Rincian per hari</h4>${tabelHarian(d, true)}${mingguHtml(d)}
-      <p style="margin-top:8px;color:#555">Lembur dihitung dengan ${flatB(b, d.aturan) ? 'metode flat kebijakan perusahaan (Opsi 2)' : 'ketentuan PP 35/2021 (Opsi 1)'} sesuai pengaturan aplikasi. Dicetak ${esc(fmt.tglw(SP.nowLocal()))} dari ${esc(set.NAMA_APLIKASI || 'SiParkir')}.</p></div>`;
+    box.innerHTML = `<div class="doc" style="font-size:11px"><div class="kop"><div class="tx"><b>${esc(set.NAMA_PENGELOLA || 'Pengelola Parkir')}</b>Slip Gaji & Lembur — ${esc(BLN(d.periode))}</div></div>${slipHtml(d, true)}<h4 style="margin-top:10px">Rincian per hari</h4>${tabelHarian(d, true)}${mingguHtml(d)}
+      <p style="margin-top:8px;color:#555">Lembur dihitung dengan ${flatB(b, d.aturan, d.status) ? 'metode flat kebijakan perusahaan (Opsi 2)' : 'ketentuan PP 35/2021 (Opsi 1)'} sesuai pengaturan aplikasi. Dicetak ${esc(fmt.tglw(SP.nowLocal()))} dari ${esc(set.NAMA_APLIKASI || 'SiParkir')}.</p></div>`;
     document.body.appendChild(box);
     try {
       const nama = 'Slip_' + String(b.nama || d.pegawai.nama).replace(/[^A-Za-z0-9]+/g, '_') + '_' + d.periode + '.pdf';
@@ -262,7 +270,7 @@
         <td>${hadir ? `<input type="time" class="form-control" data-f="jam_masuk" value="${esc(x.jam_masuk)}" ${dis}>` : ''}</td>
         <td>${hadir ? `<input type="time" class="form-control" data-f="jam_pulang" value="${esc(x.jam_pulang)}" ${dis}>` : ''}</td>
         <td class="text-center">${hadir ? `<input type="checkbox" class="form-check-input" data-f="lembur_diperintah" ${x.lembur_diperintah ? 'checked' : ''} ${dis} title="Lembur atas perintah tertulis / jadwal">` : ''}</td>
-        <td>${h.jenis ? UI.badge(h.jenis, WARNA_JENIS[h.jenis]) : ''}</td><td class="num">${jam(h.jam)}</td><td class="num">${jam(h.jam_lembur)}</td><td class="num">${kaliH(h.pengali, flatB(hasil.bulan, hasil.aturan))}</td>
+        <td>${h.jenis ? UI.badge(h.jenis, WARNA_JENIS[h.jenis]) : ''}</td><td class="num">${jam(h.jam)}</td><td class="num">${jam(h.jam_lembur)}</td><td class="num">${kaliH(h.pengali, flatB(hasil.bulan, hasil.aturan, hasil.status))}</td>
         ${rp ? `<td class="num">${h.upah_lembur ? fmt.rp(h.upah_lembur) : '<span class="muted">–</span>'}</td>` : ''}
         <td><input class="form-control ct" data-f="catatan" maxlength="200" value="${esc(x.catatan)}" placeholder="catatan" ${dis}>${(h.flags || []).length ? `<div class="fl">${h.flags.map(esc).join('<br>')}</div>` : ''}${luar && x.status ? '<div class="fl">Di luar masa PKWT</div>' : ''}</td></tr>`;
     }
@@ -272,11 +280,11 @@
     function gambarRingkas() {
       const b = hasil.bulan || {};
       const k = rp ? 'col-6 col-md-4 col-xl-2' : 'col-6 col-md-4 col-xl';
-      ringEl.innerHTML = UI.panel({ t: 'Ringkasan ' + BLN(d.periode) + (hasil.pratinjau ? ' <span class="fs-11 unsaved">pratinjau — belum disimpan</span>' : ''), i: 'fa-chart-simple', body: `<div class="row g-2">
+      ringEl.innerHTML = catatanBeku(hasil) + UI.panel({ t: 'Ringkasan ' + BLN(d.periode) + (hasil.pratinjau ? ' <span class="fs-11 unsaved">pratinjau — belum disimpan</span>' : ''), i: 'fa-chart-simple', body: `<div class="row g-2">
           <div class="${k}">${UI.mini('Shift dikerjakan', fmt.n(b.hadir), 'hijau', jamT(b.jam_kerja) + ' jam kerja')}</div>
           <div class="${k}">${UI.mini('Lembur hari kerja', jamT(b.jam_lembur_hk) + ' jam', 'oranye')}</div>
           <div class="${k}">${UI.mini('Lembur hari istirahat/libur', jamT(b.jam_lembur_libur) + ' jam', 'merah')}</div>
-          <div class="${k}">${flatB(b, hasil.aturan) ? UI.mini('Jam lembur dibayar', jamT(b.pengali_lembur) + ' jam', 'biru', 'Opsi 2 flat · 1×' + (rp && b.upah_sejam ? ' · ' + fmt.rp(Math.round(b.upah_sejam)) + '/jam' : '')) : UI.mini('Total pengali', jamT(b.pengali_lembur) + '×', 'biru', 'PP 35/2021' + (rp && b.upah_sejam ? ' · upah sejam ' + fmt.rp(Math.round(b.upah_sejam)) : ''))}</div>
+          <div class="${k}">${flatB(b, hasil.aturan, hasil.status) ? UI.mini('Jam lembur dibayar', jamT(b.pengali_lembur) + ' jam', 'biru', 'Opsi 2 flat · 1×' + (rp && b.upah_sejam ? ' · ' + fmt.rp(Math.round(b.upah_sejam)) + '/jam' : '')) : UI.mini('Total pengali', jamT(b.pengali_lembur) + '×', 'biru', 'PP 35/2021' + (rp && b.upah_sejam ? ' · upah sejam ' + fmt.rp(Math.round(b.upah_sejam)) : ''))}</div>
           ${rp ? `<div class="${k}">${UI.mini('Upah lembur', fmt.rp(b.upah_lembur), 'hijau', can.int() || d.pegawai.id_pengguna === S.user.id ? '<a href="#" data-slip>Lihat rincian gaji →</a>' : '')}</div>` : ''}
           <div class="${k}">${UI.mini('Jatah makan lembur ≥ 4 jam', fmt.n(b.jatah_makan) + ' kali', '')}</div></div>
           ${(b.daftar_peringatan || []).length ? '<div class="mt-2">' + UI.callout('fa-triangle-exclamation', '<ul class="mb-0 ps-3 fs-12">' + b.daftar_peringatan.slice(0, 12).map((x) => '<li>' + esc(x) + '</li>').join('') + (b.daftar_peringatan.length > 12 ? '<li>…</li>' : '') + '</ul>', 'oranye') + '</div>' : ''}` });
@@ -468,8 +476,8 @@
     const H = d.harian.filter((x) => x.tanggal >= d.periode + '-01');
     const a = [['KEHADIRAN & LEMBUR — ' + d.pegawai.nama + ' — ' + BLN(d.periode)], [], K.map((k) => k[0])].concat(H.map((x) => K.map((k) => k[1](x))));
     const ws = X.utils.aoa_to_sheet(a); ws['!cols'] = K.map((k, i) => ({ wch: i === K.length - 2 ? 50 : 12 })); X.utils.book_append_sheet(wb, ws, 'Kehadiran');
-    const b = d.bulan, r = [['RINGKASAN'], ['Shift dikerjakan', b.hadir], ['Jam kerja', b.jam_kerja], ['Lembur hari kerja (jam)', b.jam_lembur_hk], ['Lembur hari istirahat/libur (jam)', b.jam_lembur_libur], ['Total pengali', b.pengali_lembur], ['Jatah makan', b.jatah_makan], ['Metode upah lembur', namaMetode(flatB(b, d.aturan))]];
-    if (d.rupiah) r.push([flatB(b, d.aturan) ? 'Tarif lembur per jam (flat)' : 'Upah sejam', b.upah_sejam], ['Upah lembur', b.upah_lembur], ['Upah tetap', b.upah_tetap], ['Gaji diterima', b.diterima]);
+    const b = d.bulan, r = [['RINGKASAN'], ['Shift dikerjakan', b.hadir], ['Jam kerja', b.jam_kerja], ['Lembur hari kerja (jam)', b.jam_lembur_hk], ['Lembur hari istirahat/libur (jam)', b.jam_lembur_libur], ['Total pengali', b.pengali_lembur], ['Jatah makan', b.jatah_makan], ['Metode upah lembur', namaMetode(flatB(b, d.aturan, d.status))]];
+    if (d.rupiah) r.push([flatB(b, d.aturan, d.status) ? 'Tarif lembur per jam (flat)' : 'Upah sejam', b.upah_sejam], ['Upah lembur', b.upah_lembur], ['Upah tetap', b.upah_tetap], ['Gaji diterima', b.diterima]);
     r.push([], ['PER MINGGU', 'Hari kerja', 'Hari istirahat dipakai', 'Kerja di libur resmi', 'Lembur hari kerja', 'Lembur istirahat/libur', 'Catatan']);
     (d.minggu || []).forEach((m) => r.push([m.senin, m.hari_kerja, m.hari_istirahat, m.hari_libur, m.lembur_hk, m.lembur_libur, (m.flags || []).join('; ')]));
     (b.daftar_peringatan || []).forEach((x, i) => { if (!i) r.push([], ['PERINGATAN']); r.push(['', x]); });
